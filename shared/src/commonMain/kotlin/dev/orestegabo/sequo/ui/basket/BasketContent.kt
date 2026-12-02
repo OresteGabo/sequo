@@ -11,6 +11,7 @@ import androidx.compose.ui.text.font.FontWeight
 import dev.orestegabo.sequo.ui.components.SequoCard
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import dev.orestegabo.sequo.core.catalog.CartQuote
 import dev.orestegabo.sequo.core.catalog.CartSnapshot
 import dev.orestegabo.sequo.core.catalog.CheckoutSummary
 import dev.orestegabo.sequo.core.catalog.CheckoutProvider
+import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
 import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.logic.formatCfa
@@ -62,7 +64,8 @@ internal fun BasketContent(
     onRemove: (String) -> Unit,
     loadAddresses: suspend () -> List<SavedDeliveryAddress>,
     saveAddress: suspend (String?, dev.orestegabo.sequo.core.catalog.DeliveryAddressInput) -> SavedDeliveryAddress,
-    loadQuote: suspend (String, String?, String?) -> CartQuote,
+    loadQuote: suspend (String, String?, String?, Boolean) -> CartQuote,
+    loadLoyalty: suspend () -> LoyaltyBalance?,
     loadRelayPoints: suspend () -> List<dev.orestegabo.sequo.core.catalog.RelayDestination>,
     loadPaymentProviders: suspend () -> List<CheckoutProvider>,
     submitCheckout: suspend (CartQuote, String) -> CheckoutSummary,
@@ -186,8 +189,13 @@ internal fun BasketContent(
     var relaysFailed by remember { mutableStateOf(false) }
     var deliveryMode by remember { mutableStateOf<String?>(null) }
     var modes by remember { mutableStateOf<List<dev.orestegabo.sequo.core.catalog.DeliveryModeOffer>>(emptyList()) }
-    var quote by remember(addressId, relayPointId, relayPickup, deliveryMode) { mutableStateOf<CartQuote?>(null) }
-    var quoteFailed by remember(addressId, relayPointId, relayPickup, deliveryMode) { mutableStateOf(false) }
+    var loyalty by remember { mutableStateOf<LoyaltyBalance?>(null) }
+    var redeemLoyaltyPoints by remember { mutableStateOf(false) }
+    fun canUsePoints() = loyalty?.let { it.enabled && it.availablePoints > 0 } == true
+    val canRedeem = canUsePoints()
+    val usePoints = canRedeem && redeemLoyaltyPoints
+    var quote by remember(addressId, relayPointId, relayPickup, deliveryMode, usePoints) { mutableStateOf<CartQuote?>(null) }
+    var quoteFailed by remember(addressId, relayPointId, relayPickup, deliveryMode, usePoints) { mutableStateOf(false) }
     LaunchedEffect(busy) {
         if (busy) return@LaunchedEffect
         try {
@@ -213,11 +221,18 @@ internal fun BasketContent(
         catch (_: Exception) { relayPoints = null; relaysFailed = true }
     }
     var quoteRefresh by remember { mutableStateOf(0) }
-    var quotedCart by remember(addressId, addressRevision, relayPointId, relayPickup, deliveryMode) { mutableStateOf<CartSnapshot?>(null) }
+    LaunchedEffect(busy, quoteRefresh) {
+        if (busy) return@LaunchedEffect
+        loyalty = try { loadLoyalty() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+    }
+    var quotedCart by remember(addressId, addressRevision, relayPointId, relayPickup, deliveryMode, usePoints) { mutableStateOf<CartSnapshot?>(null) }
+    var reviewedDeliveryMode by remember { mutableStateOf<String?>(null) }
     var quoteLoading by remember { mutableStateOf(false) }
     val updating = busy || pendingLineIds.isNotEmpty()
     val quoteCurrent = quote != null && quotedCart == cart && !updating && !quoteLoading && !quoteFailed
-    LaunchedEffect(cart, addressId, addressRevision, relayPointId, relayPickup, deliveryMode, relayPoints, relaysFailed, updating, quoteRefresh) {
+    LaunchedEffect(cart, addressId, addressRevision, relayPointId, relayPickup, deliveryMode, relayPoints, relaysFailed, updating, quoteRefresh, usePoints) {
         if (updating || (relayPickup && relayPointId == null)) return@LaunchedEffect
         val selected = addressId ?: return@LaunchedEffect
         if (relayPointId != null && (relaysFailed || relayPoints.orEmpty().none { it.id == relayPointId })) {
@@ -227,7 +242,10 @@ internal fun BasketContent(
         quoteLoading = true
         quoteFailed = false
         try {
-            val refreshed = loadQuote(selected, relayPointId, deliveryMode)
+            val requestedMode = deliveryMode
+            val refreshed = loadQuote(selected, relayPointId, requestedMode, usePoints)
+            if (refreshed.testOrderAvailable) redeemLoyaltyPoints = false
+            reviewedDeliveryMode = requestedMode
             quote = refreshed
             quotedCart = cart
             modes = refreshed.availableDeliveryModes
@@ -323,25 +341,58 @@ internal fun BasketContent(
     if (quoteFailed && deliveryMode != null) TextButton(onClick = { deliveryMode = null; quoteRefresh++ }, enabled = editingEnabled) {
         Text(appText(Res.string.cart_refresh))
     }
+    if (canRedeem && quote?.testOrderAvailable != true) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(value = redeemLoyaltyPoints, enabled = editingEnabled, role = Role.Checkbox,
+                    onValueChange = { redeemLoyaltyPoints = it; checkoutError = null }),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Checkbox(checked = redeemLoyaltyPoints, onCheckedChange = null, enabled = editingEnabled)
+            Text(appText(Res.string.benefits_use_points))
+        }
+    }
     quote?.let {
         SequoCard {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CartAmount(appText(Res.string.basket_payment_items), it.productTotalCfa)
                 CartAmount(appText(Res.string.cart_options), it.optionTotalCfa)
                 CartAmount(appText(Res.string.cart_service_fee), it.serviceFeeCfa)
-                val hasDeliveryBenefits = it.subscriptionDiscountCfa > 0 || it.loyaltyDiscountCfa > 0 || it.referralCreditAppliedCfa > 0
+                it.deliveryOption?.scheduledPricing?.let { charges ->
+                    if (charges.weightFeeCfa > 0 || charges.specialItems.isNotEmpty()) {
+                        if (charges.distanceFeeCfa > 0) CartAmount(appText(Res.string.benefits_distance_fee), charges.distanceFeeCfa)
+                        if (charges.weightFeeCfa > 0) CartAmount(appText(Res.string.benefits_weight_fee), charges.weightFeeCfa)
+                        if (charges.specialItems.isNotEmpty()) Text(appText(Res.string.benefits_special_delivery), style = MaterialTheme.typography.labelMedium)
+                        for (charge in charges.specialItems) {
+                            val name = cart.items.firstOrNull { line -> line.id == charge.cartItemId }?.product?.name
+                                ?: appText(Res.string.benefits_special_item_fee)
+                            CartAmount("${charge.quantity} × $name", charge.quantity * charge.unitFeeCfa)
+                        }
+                    }
+                }
+                val hasDeliveryBenefits = it.subscriptionDiscountCfa > 0 || it.loyaltyDiscountCfa > 0 ||
+                    it.referralCreditAppliedCfa > 0 || it.loyaltyPointsApplied > 0
                 if (hasDeliveryBenefits) {
                     CartAmount(appText(Res.string.benefits_delivery_base), it.deliveryBaseFeeCfa ?: it.deliveryFeeCfa)
                     if (it.subscriptionDiscountCfa > 0) CartAmount(appText(Res.string.benefits_subscription_discount), -it.subscriptionDiscountCfa)
                     if (it.loyaltyDiscountCfa > 0) CartAmount(appText(Res.string.benefits_loyalty_discount), -it.loyaltyDiscountCfa)
                     if (it.referralCreditAppliedCfa > 0) CartAmount(appText(Res.string.benefits_referral_credit), -it.referralCreditAppliedCfa)
                 }
+                if (usePoints) Text(appText(
+                    if (it.loyaltyPointsApplied > 0) Res.string.benefits_points_applied else Res.string.benefits_no_points_applied
+                ), style = MaterialTheme.typography.bodySmall)
                 CartAmount(appText(if (hasDeliveryBenefits) Res.string.benefits_delivery_final else Res.string.basket_delivery), it.deliveryFeeCfa)
+                if (it.welcomeCreditAppliedCfa > 0) CartAmount(appText(Res.string.benefits_welcome_credit), -it.welcomeCreditAppliedCfa)
+                if (it.welcomeCreditPending) Text(appText(Res.string.benefits_welcome_pending), style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .4f))
                 CartAmount(appText(Res.string.basket_payment_total), it.totalCfa, strong = true)
             }
         }
         val reviewedQuote = it
+        if (reviewedQuote.welcomeCreditPending) TextButton(onClick = onOpenOrders, enabled = editingEnabled) {
+            Text(appText(Res.string.checkout_view_orders))
+        }
         if (dev.orestegabo.sequo.core.network.NetworkConfig.Environment == "DEMO") {
             Text("DEMO · No charge. After submitting, open Orders to simulate payment and delivery.", color=MaterialTheme.colorScheme.primary, style=MaterialTheme.typography.bodyMedium)
         }
@@ -394,11 +445,16 @@ internal fun BasketContent(
     }
     Button(
         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(16.dp),
-        enabled = editingEnabled && quoteCurrent && nextStep == null && (
+        enabled = editingEnabled && quoteCurrent && nextStep == null && quote?.welcomeCreditPending != true && (
             (quote?.testOrderAvailable == true && provider == "yas_togo") ||
             providers?.any { it.providerId == "kkiapay" && it.paymentAvailable && it.sandbox == quote?.testOrderAvailable } == true),
         onClick = {
             val reviewedQuote = quote ?: return@Button
+            val selectedRedemption = canUsePoints() && redeemLoyaltyPoints
+            if (submitting || reviewedDeliveryMode != deliveryMode || reviewedQuote.redeemLoyaltyPoints != selectedRedemption ||
+                reviewedQuote.addressId != addressId || reviewedQuote.relayPointId != relayPointId ||
+                relayPickup != (reviewedQuote.fulfillmentMode == "RELAY")
+            ) return@Button
             submitting = true
             checkoutError = null
             scope.launch {

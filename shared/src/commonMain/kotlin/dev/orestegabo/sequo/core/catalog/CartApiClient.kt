@@ -1,5 +1,6 @@
 package dev.orestegabo.sequo.core.catalog
 
+import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
 import dev.orestegabo.sequo.model.ProductOptionSelection
@@ -14,6 +15,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 internal class CartApiClient(private val client: HttpClient = createSequoHttpClient()) {
     suspend fun cart(token: String): CartSnapshot = client.get("/api/cart") { bearerAuth(token) }.body()
@@ -37,12 +39,32 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
     suspend fun remove(token: String, lineId: String): CartSnapshot =
         client.delete("/api/cart/items/$lineId") { bearerAuth(token) }.body()
 
-    suspend fun quote(token: String, addressId: String, relayPointId: String? = null, deliveryMode: String? = null): CartQuote = client.get("/api/cart/quote") {
+    suspend fun quote(token: String, addressId: String, relayPointId: String? = null, deliveryMode: String? = null,
+        redeemLoyaltyPoints: Boolean = false): CartQuote = client.get("/api/cart/quote") {
         bearerAuth(token)
         parameter("addressId", addressId)
         relayPointId?.let { parameter("relayPointId", it) }
         deliveryMode?.let { parameter("deliveryMode", it) }
-    }.body()
+        if (redeemLoyaltyPoints) parameter("redeemLoyaltyPoints", true)
+    }.body<CartQuote>().copy(redeemLoyaltyPoints = redeemLoyaltyPoints)
+
+    suspend fun loyalty(token: String): LoyaltyBalance? = try {
+        client.get("/api/customer/loyalty") { bearerAuth(token) }.body()
+    } catch (error: SequoApiException) {
+        if (error.statusCode == 404) null else throw error
+    }
+
+    suspend fun referralCode(token: String): String? = try {
+        client.get("/api/referrals/code") { bearerAuth(token) }.body<CustomerReferralCode>().code
+    } catch (error: SequoApiException) {
+        if (error.statusCode == 404) null else throw error
+    }
+
+    suspend fun claimReferral(token: String, code: String): CustomerReferralClaim =
+        client.post("/api/referrals/claim") {
+            bearerAuth(token)
+            setBody(CustomerReferralCode(code))
+        }.body()
 
     suspend fun relayPoints(token: String): List<RelayDestination> = client.get("/api/cart/relay-points") { bearerAuth(token) }.body()
 
@@ -58,7 +80,8 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
     suspend fun checkout(token: String, quote: CartQuote, paymentProvider: String): CheckoutSummary =
         client.post("/api/orders/checkouts") {
             bearerAuth(token)
-            setBody(CartCheckoutRequest(quote.addressId, quote.revision, paymentProvider, quote.relayPointId, quote.deliveryOption?.id, quote.testOrderAvailable))
+            setBody(CartCheckoutRequest(quote.addressId, quote.revision, paymentProvider, quote.relayPointId,
+                quote.deliveryOption?.id, quote.testOrderAvailable, quote.redeemLoyaltyPoints))
         }.body()
 
     suspend fun kkiapaySession(token: String, checkoutId: String): KkiapayPaymentLink =
@@ -171,11 +194,17 @@ internal data class CartQuote(
     val loyaltyDiscountCfa: Int = 0,
     val referralCreditAppliedCfa: Int = 0,
     val testOrderAvailable: Boolean = false,
+    val loyaltyPointsApplied: Int = 0,
+    val welcomeCreditAppliedCfa: Int = 0,
+    val welcomeCreditPending: Boolean = false,
+    @Transient val redeemLoyaltyPoints: Boolean = false,
 )
 
 
 @Serializable
-private data class CartCheckoutRequest(val addressId: String, val quoteRevision: String, val paymentProvider: String, val relayPointId: String? = null, val deliveryMode: String? = null, val testOrder: Boolean = false)
+private data class CartCheckoutRequest(val addressId: String, val quoteRevision: String, val paymentProvider: String,
+    val relayPointId: String? = null, val deliveryMode: String? = null, val testOrder: Boolean = false,
+    val redeemLoyaltyPoints: Boolean = false)
 
 @Serializable
 internal data class CheckoutSummary(
@@ -243,7 +272,23 @@ internal data class CustomerRelayPickup(val parcelId: String, val relayPointId: 
 
 @Serializable
 internal data class DeliveryModeOffer(val id: String, val missionMode: String, val etaMinMinutes: Int,
-    val etaMaxMinutes: Int, val zoneId: String, val deliveryFeeCfa: Int)
+    val etaMaxMinutes: Int, val zoneId: String, val deliveryFeeCfa: Int, val scheduledPricing: ScheduledDeliveryPricing? = null)
+
+@Serializable
+internal data class ScheduledDeliveryPricing(val distanceFeeCfa: Int, val weightFeeCfa: Int,
+    val specialItems: List<ScheduledDeliveryItemCharge> = emptyList())
+
+@Serializable
+internal data class ScheduledDeliveryItemCharge(val cartItemId: String, val quantity: Int, val unitFeeCfa: Int)
+
+@Serializable
+internal data class LoyaltyBalance(val enabled: Boolean, val availablePoints: Long, val pendingPoints: Long)
+
+@Serializable
+private data class CustomerReferralCode(val code: String)
+
+@Serializable
+internal data class CustomerReferralClaim(val status: String)
 
 @Serializable
 private data class CustomerReturnRequestBody(val orderId: String, val returnId: String, val reason: String)

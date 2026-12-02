@@ -10,18 +10,23 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.auth.CurrentUser
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
 import dev.orestegabo.sequo.core.catalog.CustomerBenefits
+import dev.orestegabo.sequo.core.catalog.CustomerReferralClaim
+import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
 import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.feature.settings.*
 import dev.orestegabo.sequo.feature.legal.LegalInitialTab
 import dev.orestegabo.sequo.logic.*
 import dev.orestegabo.sequo.ui.components.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import sequo.shared.generated.resources.*
 
 private enum class AccountDetail { Profile, Addresses, Benefits, About, Data, Delete }
@@ -32,6 +37,9 @@ internal fun AccountContent(
     currentUser: CurrentUser?,
     loadSavedAddresses: suspend () -> List<SavedDeliveryAddress>,
     loadBenefits: suspend () -> CustomerBenefits,
+    loadLoyalty: suspend () -> LoyaltyBalance?,
+    loadReferralCode: suspend () -> String?,
+    claimReferral: suspend (String) -> CustomerReferralClaim,
     isGuest: Boolean,
     language: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
@@ -142,7 +150,10 @@ internal fun AccountContent(
                             currentUser?.provider?.lowercase()?.replaceFirstChar { it.uppercase() } ?: appText(Res.string.account_unknown))
                     }
                     AccountDetail.Addresses -> SavedAddressesCard(currentUser?.id, loadSavedAddresses)
-                    AccountDetail.Benefits -> DeliveryBenefitsCard(currentUser?.id, loadBenefits)
+                    AccountDetail.Benefits -> {
+                        LoyaltyAndReferralCard(currentUser?.id, loadLoyalty, loadReferralCode, claimReferral)
+                        DeliveryBenefitsCard(currentUser?.id, loadBenefits)
+                    }
                     AccountDetail.About -> AboutSequoContent(onOpenLegal)
                     AccountDetail.Data, AccountDetail.Delete -> key(currentUser?.id, page) {
                         AccountDataContent(accountAccessToken, exportPreferences, deletion = page == AccountDetail.Delete)
@@ -158,6 +169,87 @@ private fun ProfileField(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun LoyaltyAndReferralCard(
+    userId: String?,
+    loadLoyalty: suspend () -> LoyaltyBalance?,
+    loadReferralCode: suspend () -> String?,
+    claimReferral: suspend (String) -> CustomerReferralClaim,
+) = key(userId) {
+    var balance by remember { mutableStateOf<LoyaltyBalance?>(null) }
+    var code by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableStateOf(0) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var codeInput by remember { mutableStateOf("") }
+    var copied by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+    var claimFailed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+
+    LaunchedEffect(refresh) {
+        loadFailed = false
+        try {
+            balance = loadLoyalty()
+            code = if (balance?.enabled == true) loadReferralCode() else null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            loadFailed = true
+        }
+    }
+    if (loadFailed) {
+        Text(appText(Res.string.benefits_program_error), color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = { refresh++ }) { Text(appText(Res.string.cart_refresh)) }
+    }
+    balance?.takeIf { it.enabled }?.let { actual ->
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(appText(Res.string.benefits_points_title), style = MaterialTheme.typography.titleMedium)
+            ProfileField(appText(Res.string.benefits_points_available), actual.availablePoints.toString())
+            if (actual.pendingPoints > 0) ProfileField(appText(Res.string.benefits_points_pending), actual.pendingPoints.toString())
+            code?.let { referralCode ->
+                HorizontalDivider()
+                ProfileField(appText(Res.string.benefits_referral_code), referralCode)
+                TextButton(onClick = { clipboard.setText(AnnotatedString(referralCode)); copied = true }) {
+                    Text(appText(if (copied) Res.string.benefits_code_copied else Res.string.benefits_copy_code))
+                }
+                if (submitted) {
+                    Text(appText(Res.string.benefits_code_submitted), color = MaterialTheme.colorScheme.primary)
+                } else {
+                    OutlinedTextField(
+                        value = codeInput,
+                        onValueChange = { codeInput = it.take(24); claimFailed = false },
+                        modifier = Modifier.fillMaxWidth(), enabled = !submitting, singleLine = true,
+                        label = { Text(appText(Res.string.benefits_referral_input)) },
+                    )
+                    Text(appText(Res.string.benefits_referral_before_order), style = MaterialTheme.typography.bodySmall)
+                    Button(onClick = {
+                        submitting = true
+                        claimFailed = false
+                        scope.launch {
+                            try {
+                                val result = claimReferral(codeInput.trim())
+                                submitted = result.status in setOf("RESERVED", "AVAILABLE", "APPLIED")
+                                claimFailed = !submitted
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                claimFailed = true
+                            } finally {
+                                submitting = false
+                            }
+                        }
+                    }, enabled = codeInput.isNotBlank() && !submitting) {
+                        Text(appText(Res.string.benefits_submit_code))
+                    }
+                    if (claimFailed) Text(appText(Res.string.benefits_code_failed), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
     }
 }
 

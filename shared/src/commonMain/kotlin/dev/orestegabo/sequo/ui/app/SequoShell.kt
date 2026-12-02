@@ -57,6 +57,8 @@ import kotlinx.coroutines.sync.withLock
 import dev.orestegabo.sequo.core.bargaining.BargainingRepository
 import dev.orestegabo.sequo.core.bargaining.NetworkBargainingRepository
 import dev.orestegabo.sequo.core.catalog.CartApiClient
+import dev.orestegabo.sequo.core.catalog.CustomerReferralClaim
+import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
 import dev.orestegabo.sequo.core.catalog.CartSnapshot
 import dev.orestegabo.sequo.core.catalog.CustomerBenefits
 import org.jetbrains.compose.resources.painterResource
@@ -354,7 +356,10 @@ internal fun SequoShell(
                             onRemove = { lineId -> updateCart(lineId = lineId, change = { token -> cartClient.remove(token, lineId) }) },
                             loadAddresses = loadSavedAddresses,
                             saveAddress = { id, address -> cartClient.saveAddress(checkNotNull(cartAccessToken()), id, address) },
-                            loadQuote = { addressId, relayPointId, mode -> cartClient.quote(checkNotNull(cartAccessToken()), addressId, relayPointId, mode) },
+                            loadQuote = { addressId, relayPointId, mode, usePoints ->
+                                cartClient.quote(checkNotNull(cartAccessToken()), addressId, relayPointId, mode, usePoints)
+                            },
+                            loadLoyalty = { cartClient.loyalty(checkNotNull(cartAccessToken())) },
                             loadRelayPoints = { cartClient.relayPoints(checkNotNull(cartAccessToken())) },
                             loadPaymentProviders = cartClient::paymentProviders,
                             submitCheckout = { quote, provider ->
@@ -444,6 +449,9 @@ internal fun SequoShell(
                     accountAccessToken = cartAccessToken,
                     loadSavedAddresses = loadSavedAddresses,
                     loadBenefits = { cartClient.benefits(checkNotNull(cartAccessToken())) },
+                    loadLoyalty = { cartClient.loyalty(checkNotNull(cartAccessToken())) },
+                    loadReferralCode = { cartClient.referralCode(checkNotNull(cartAccessToken())) },
+                    claimReferral = { code -> cartClient.claimReferral(checkNotNull(cartAccessToken()), code) },
                     isGuest = isGuest,
                     onNotificationUnreadCountChanged = { notificationUnreadCount = it },
                     onOpenLegal = onOpenLegal,
@@ -490,6 +498,9 @@ internal fun SequoContentStage(
     accountAccessToken: suspend () -> String?,
     loadSavedAddresses: suspend () -> List<SavedDeliveryAddress>,
     loadBenefits: suspend () -> CustomerBenefits,
+    loadLoyalty: suspend () -> LoyaltyBalance?,
+    loadReferralCode: suspend () -> String?,
+    claimReferral: suspend (String) -> CustomerReferralClaim,
     isGuest: Boolean,
     onNotificationUnreadCountChanged: (Int) -> Unit,
     onOpenLegal: (LegalInitialTab) -> Unit,
@@ -614,6 +625,9 @@ internal fun SequoContentStage(
                         onOpenLegal = onOpenLegal,
                         loadSavedAddresses = loadSavedAddresses,
                         loadBenefits = loadBenefits,
+                        loadLoyalty = loadLoyalty,
+                        loadReferralCode = loadReferralCode,
+                        claimReferral = claimReferral,
                         isGuest = isGuest,
                         onSignInRequested = onSignInRequested,
                         onLogout = onLogout,
