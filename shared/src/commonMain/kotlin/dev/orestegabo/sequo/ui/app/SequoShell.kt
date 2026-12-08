@@ -5,6 +5,7 @@ import dev.orestegabo.sequo.core.platform.PlatformBackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
@@ -509,6 +510,12 @@ internal fun SequoContentStage(
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    val homeListState = rememberLazyListState()
+    val homeResultsState = rememberLazyListState()
+    val homeRailState = rememberScrollState()
+    val homeBrowse = remember(homeListState, homeResultsState, homeRailState) {
+        HomeBrowseState(homeListState, homeResultsState, homeRailState)
+    }
     val catalog = (catalogState as? CatalogUiState.Ready)?.snapshot
     val needsCatalog = selectedProductListing != null ||
         currentDestination == SequoSection.Home || currentDestination == SequoSection.Markets
@@ -554,6 +561,7 @@ internal fun SequoContentStage(
     } else if (currentDestination == SequoSection.Home && catalog != null && catalog.products.isNotEmpty()) {
         HomeContent(
             catalog = requireNotNull(catalog),
+            browse = homeBrowse,
             modifier = modifier,
             onDestinationSelected = onDestinationSelected,
             onAddProduct = onAddProduct,

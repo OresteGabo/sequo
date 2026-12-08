@@ -258,11 +258,15 @@ internal fun MarketplaceCategorySection(
     onTypeSelected: (String) -> Unit,
     pinnedCategoryKeys: List<String> = emptyList(),
     onTogglePinned: (String) -> Unit = {},
+    showTitle: Boolean = true,
+    scrollState: ScrollState = rememberScrollState(),
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MarketplaceSectionHeader(title = appText(Res.string.home_categories), action = null, onAction = {})
+        if (showTitle) {
+            MarketplaceSectionHeader(title = appText(Res.string.home_categories), action = null, onAction = {})
+        }
         Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            modifier = Modifier.horizontalScroll(scrollState),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             types.forEach { type ->

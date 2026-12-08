@@ -1,52 +1,69 @@
 package dev.orestegabo.sequo.ui.home
 
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import dev.orestegabo.sequo.design.SequoDesign
-import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.*
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.*
-import androidx.compose.ui.draw.*
-import androidx.compose.ui.geometry.*
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.*
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.catalog.CatalogSnapshot
-import dev.orestegabo.sequo.data.*
-import dev.orestegabo.sequo.domain.*
+import dev.orestegabo.sequo.core.catalog.CategoryBrowseFilters
+import dev.orestegabo.sequo.core.catalog.CategoryBrowseSort
+import dev.orestegabo.sequo.core.catalog.categoryBrowseChoices
+import dev.orestegabo.sequo.core.catalog.categoryListings
+import dev.orestegabo.sequo.core.catalog.filterCategoryListings
+import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.feature.settings.appCatalogText
 import dev.orestegabo.sequo.feature.settings.appText
-import dev.orestegabo.sequo.logic.*
-import dev.orestegabo.sequo.model.*
-import dev.orestegabo.sequo.theme.*
-import dev.orestegabo.sequo.ui.account.*
-import dev.orestegabo.sequo.ui.app.*
-import dev.orestegabo.sequo.ui.basket.*
-import dev.orestegabo.sequo.ui.catalog.*
-import dev.orestegabo.sequo.ui.chrome.*
-import dev.orestegabo.sequo.ui.components.*
-import dev.orestegabo.sequo.ui.home.*
-import dev.orestegabo.sequo.ui.markets.*
-import dev.orestegabo.sequo.ui.orders.*
-import kotlin.math.roundToInt
-import org.jetbrains.compose.resources.painterResource
+import dev.orestegabo.sequo.model.SequoProductListing
+import dev.orestegabo.sequo.model.SequoSection
+import dev.orestegabo.sequo.ui.catalog.ShopSummaryRow
+import dev.orestegabo.sequo.ui.components.EmptyStateVisual
+import dev.orestegabo.sequo.ui.components.SequoEmptyState
+import kotlinx.coroutines.launch
 import sequo.shared.generated.resources.*
+
+private const val HomeCategoryItemIndex = 1
+
+/** Keep the category and its scroll position when a product detail replaces Home. */
+internal class HomeBrowseState(
+    val listState: LazyListState,
+    val resultsState: LazyListState,
+    val railState: ScrollState,
+) {
+    var categoryKey by mutableStateOf<String?>(null)
+    var filters by mutableStateOf(CategoryBrowseFilters())
+    var sort by mutableStateOf(CategoryBrowseSort.Featured)
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HomeContent(
     catalog: CatalogSnapshot,
+    browse: HomeBrowseState,
     onDestinationSelected: (SequoSection) -> Unit,
     onAddProduct: (String) -> Unit,
     onProductSelected: (SequoProductListing) -> Unit,
@@ -56,81 +73,228 @@ internal fun HomeContent(
     onToggleCategoryPinned: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var selectedTypeKey by remember(catalog.defaultCategoryKey) { mutableStateOf(catalog.defaultCategoryKey) }
+    val expandedCategory = browse.categoryKey?.takeIf { key -> catalog.categories.any { it.key == key } }
+    val selectedTypeKey = expandedCategory ?: catalog.defaultCategoryKey
     // Record new usage for future visits without moving a category under the current tap.
     val usageAtEntry = remember { categoryUsage.toMap() }
     val orderedTypes = personalizedShopTypes(catalog.categories, usageAtEntry, pinnedCategoryKeys)
     val selectedType = catalog.categoryFor(selectedTypeKey)
-    val selectedShops = catalog.shopsForCategory(selectedTypeKey)
-    val featuredProducts = catalog.featuredProductsFor(selectedTypeKey)
+    val scope = rememberCoroutineScope()
 
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(vertical = SequoDesign.SectionGap),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item(key = "promotions") {
-            Box(Modifier.padding(horizontal = SequoDesign.ScreenGutter)) {
-                ProductPromoCarousel(
-                    promos = catalog.promotions,
-                    onAddProduct = onAddProduct,
-                    onSeeAll = { onDestinationSelected(SequoSection.Markets) },
-                    onProductSelected = onProductSelected,
-                    onNegotiateClick = { product -> catalog.products.firstOrNull { it.product.id == product.id }?.shop?.let { onProductSelected(SequoProductListing(it, product)) } },
-                )
-            }
+    fun scrollToCategory() {
+        browse.resultsState.requestScrollToItem(0)
+        scope.launch { browse.listState.animateScrollToItem(HomeCategoryItemIndex) }
+    }
+
+    BoxWithConstraints(modifier) {
+        val columns = when {
+            maxWidth >= 640.dp -> 3
+            maxWidth < 350.dp -> 1
+            else -> 2
         }
-        stickyHeader(key = "categories") {
+        val listings = remember(catalog, expandedCategory) {
+            expandedCategory?.let(catalog::categoryListings).orEmpty()
+        }
+        val choices = remember(listings) { categoryBrowseChoices(listings) }
+        val filtered = remember(listings, browse.filters, browse.sort) {
+            filterCategoryListings(listings, browse.filters, browse.sort)
+        }
+        val rows = remember(filtered, columns) { filtered.chunked(columns) }
+        val selectedShops = if (expandedCategory == null) catalog.shopsForCategory(selectedTypeKey) else emptyList()
+        val featuredProducts = if (expandedCategory == null) catalog.featuredProductsFor(selectedTypeKey) else emptyList()
+
+        val categoryControls: @Composable () -> Unit = {
             Surface(color = MaterialTheme.colorScheme.background) {
-                Box(Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter, vertical = 8.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     MarketplaceCategorySection(
                         types = orderedTypes,
                         selectedTypeKey = selectedTypeKey,
                         pinnedCategoryKeys = pinnedCategoryKeys,
-                        onTypeSelected = {
-                            selectedTypeKey = it
-                            onCategoryUsed(it)
+                        onTypeSelected = { key ->
+                            if (browse.categoryKey != key) browse.filters = CategoryBrowseFilters()
+                            browse.categoryKey = key
+                            onCategoryUsed(key)
+                            scrollToCategory()
                         },
                         onTogglePinned = onToggleCategoryPinned,
+                        showTitle = expandedCategory == null,
+                        scrollState = browse.railState,
                     )
+                    if (expandedCategory != null) {
+                        CategoryFilterControls(
+                            choices = choices,
+                            filters = browse.filters,
+                            sort = browse.sort,
+                            onFiltersChanged = {
+                                browse.filters = it
+                                scrollToCategory()
+                            },
+                            onSortChanged = {
+                                browse.sort = it
+                                scrollToCategory()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }
-        item(key = "featured-products") {
-            Column(Modifier.padding(horizontal = SequoDesign.ScreenGutter)) {
-                if (featuredProducts.isEmpty()) {
-                    SequoEmptyState(
-                        visual = EmptyStateVisual.Catalog,
-                        title = appText(Res.string.empty_filter_title),
-                        detail = appText(Res.string.empty_filter_detail),
-                        actionLabel = appText(Res.string.empty_browse_all),
-                        onAction = { onDestinationSelected(SequoSection.Markets) },
-                        compact = true,
+
+        LazyColumn(
+            state = browse.listState,
+            contentPadding = PaddingValues(vertical = SequoDesign.SectionGap),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item(key = "promotions") {
+                Box(Modifier.padding(horizontal = SequoDesign.ScreenGutter)) {
+                    ProductPromoCarousel(
+                        promos = catalog.promotions,
+                        onAddProduct = onAddProduct,
+                        onSeeAll = { onDestinationSelected(SequoSection.Markets) },
+                        onProductSelected = onProductSelected,
+                        onNegotiateClick = { product -> catalog.products.firstOrNull { it.product.id == product.id }?.shop?.let { onProductSelected(SequoProductListing(it, product)) } },
                     )
-                } else FlashSaleSection(
-                    title = appText(Res.string.home_popular_picks),
-                    badge = appCatalogText(selectedType.supportLabel),
-                    products = featuredProducts,
-                    onAddProduct = onAddProduct,
-                    onSeeAll = { onDestinationSelected(SequoSection.Markets) },
-                    onProductSelected = { shop, product -> onProductSelected(SequoProductListing(shop, product)) },
-                    onNegotiateClick = { product -> featuredProducts.firstOrNull { it.second.id == product.id }?.let { onProductSelected(SequoProductListing(it.first, product)) } },
-                )
+                }
+            }
+            if (expandedCategory != null) {
+                item(key = "categories") {
+                    // A short result list still gets the full space below the promotion carousel.
+                    Column(Modifier.fillParentMaxHeight()) {
+                        categoryControls()
+                        CategoryResultGrid(
+                            title = appCatalogText(selectedType.title),
+                            rows = rows,
+                            resultCount = filtered.size,
+                            columns = columns,
+                            listState = browse.resultsState,
+                            hasFilters = browse.filters.activeCount > 0,
+                            onEmptyAction = {
+                                if (browse.filters.activeCount > 0) {
+                                    browse.filters = CategoryBrowseFilters()
+                                    scrollToCategory()
+                                } else onDestinationSelected(SequoSection.Markets)
+                            },
+                            onAddProduct = onAddProduct,
+                            onProductSelected = onProductSelected,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            } else {
+                stickyHeader(key = "categories") { categoryControls() }
+                item(key = "featured-products") {
+                    Column(Modifier.padding(horizontal = SequoDesign.ScreenGutter)) {
+                        if (featuredProducts.isEmpty()) {
+                            SequoEmptyState(
+                                visual = EmptyStateVisual.Catalog,
+                                title = appText(Res.string.empty_filter_title),
+                                detail = appText(Res.string.empty_filter_detail),
+                                actionLabel = appText(Res.string.empty_browse_all),
+                                onAction = { onDestinationSelected(SequoSection.Markets) },
+                                compact = true,
+                            )
+                        } else FlashSaleSection(
+                            title = appText(Res.string.home_popular_picks),
+                            badge = appCatalogText(selectedType.supportLabel),
+                            products = featuredProducts,
+                            onAddProduct = onAddProduct,
+                            onSeeAll = { onDestinationSelected(SequoSection.Markets) },
+                            onProductSelected = { shop, product -> onProductSelected(SequoProductListing(shop, product)) },
+                            onNegotiateClick = { product -> featuredProducts.firstOrNull { it.second.id == product.id }?.let { onProductSelected(SequoProductListing(it.first, product)) } },
+                        )
+                    }
+                }
+                if (selectedShops.isNotEmpty()) item(key = "nearby-shops") {
+                    Column(
+                        modifier = Modifier.padding(horizontal = SequoDesign.ScreenGutter),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MarketplaceSectionHeader(
+                            title = appText(Res.string.home_nearby_shops),
+                            action = appCatalogText(selectedType.supportLabel),
+                            onAction = { onDestinationSelected(SequoSection.Markets) },
+                        )
+                        selectedShops.take(2).forEach { shop ->
+                            ShopSummaryRow(shop = shop)
+                        }
+                    }
+                }
             }
         }
-        if (selectedShops.isNotEmpty()) item(key = "nearby-shops") {
+    }
+}
+
+@Composable
+private fun CategoryResultGrid(
+    title: String,
+    rows: List<List<SequoProductListing>>,
+    resultCount: Int,
+    columns: Int,
+    listState: LazyListState,
+    hasFilters: Boolean,
+    onEmptyAction: () -> Unit,
+    onAddProduct: (String) -> Unit,
+    onProductSelected: (SequoProductListing) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(top = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item(key = "category-summary") {
             Column(
-                modifier = Modifier.padding(horizontal = SequoDesign.ScreenGutter),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                MarketplaceSectionHeader(
-                    title = appText(Res.string.home_nearby_shops),
-                    action = appCatalogText(selectedType.supportLabel),
-                    onAction = { onDestinationSelected(SequoSection.Markets) },
+                Text(
+                    title,
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
                 )
-                selectedShops.take(2).forEach { shop ->
-                    ShopSummaryRow(shop = shop)
+                Text(
+                    appText(if (resultCount == 1) Res.string.search_result_count_one else Res.string.search_result_count)
+                        .replace("{count}", resultCount.toString()),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (rows.isEmpty()) item(key = "category-empty") {
+            Box(Modifier.padding(horizontal = SequoDesign.ScreenGutter)) {
+                SequoEmptyState(
+                    visual = EmptyStateVisual.Catalog,
+                    title = appText(Res.string.empty_filter_title),
+                    detail = appText(Res.string.empty_filter_detail),
+                    actionLabel = appText(
+                        if (hasFilters) Res.string.category_filter_reset else Res.string.empty_browse_all,
+                    ),
+                    onAction = onEmptyAction,
+                    compact = true,
+                )
+            }
+        }
+        items(rows, key = { row -> "category-row-${row.first().product.id}" }) { row ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                row.forEach { listing ->
+                    FlashProductCard(
+                        shop = listing.shop,
+                        product = listing.product,
+                        onAddProduct = onAddProduct,
+                        onNegotiateClick = { onProductSelected(listing) },
+                        onProductClick = { onProductSelected(listing) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
