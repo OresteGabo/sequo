@@ -8,7 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import dev.orestegabo.sequo.core.network.NetworkConfig
+import dev.orestegabo.sequo.core.catalog.catalogPhotoRequestUrl
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
 import dev.orestegabo.sequo.model.SequoProduct
 import io.ktor.client.request.accept
@@ -24,34 +24,43 @@ import org.jetbrains.compose.resources.painterResource
 private const val MaxImageBytes = 8 * 1024 * 1024
 private val catalogImages by lazy { createSequoHttpClient() }
 
+internal data class CatalogPhotoState(val bitmap: ImageBitmap? = null, val loading: Boolean = false)
+
 @Composable
-internal fun CatalogProductImage(product: SequoProduct, modifier: Modifier, contentScale: ContentScale) {
-    val source = product.imageUrl
-    val image = remember(source) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(source) {
-        val url = when {
-            source == "/api/catalog/products/${product.id}/image" ->
-                NetworkConfig.BaseUrl.trimEnd('/') + source
-            source?.startsWith("https://") == true -> source
-            else -> return@LaunchedEffect
-        }
-        try {
-            image.value = catalogImages.prepareGet(url) {
-                accept(ContentType.Image.Any)
-            }.execute { response ->
-                val bytes = response.bodyAsChannel().readRemaining(MaxImageBytes.toLong() + 1).readByteArray()
-                if (bytes.size in 1..MaxImageBytes) bytes.decodeToImageBitmap() else null
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // Keep the existing catalog illustration if the photo is unavailable.
-        }
-    }
-    val bitmap = image.value
+internal fun CatalogProductImage(
+    product: SequoProduct,
+    modifier: Modifier,
+    contentScale: ContentScale,
+    contentDescription: String? = product.name,
+) {
+    val bitmap = rememberCatalogPhoto(product.id, product.imageUrl).bitmap
     if (bitmap != null) {
-        Image(bitmap, product.name, modifier, contentScale = contentScale)
+        Image(bitmap, contentDescription, modifier, contentScale = contentScale)
     } else {
-        Image(painterResource(productImageResource(product)), product.name, modifier, contentScale = contentScale)
+        Image(painterResource(productImageResource(product)), contentDescription, modifier, contentScale = contentScale)
     }
+}
+
+@Composable
+internal fun rememberCatalogPhoto(productId: String, source: String?): CatalogPhotoState {
+    val url = catalogPhotoRequestUrl(productId, source)
+    val photo = remember(url) { mutableStateOf(CatalogPhotoState(loading = url != null)) }
+    LaunchedEffect(url) {
+        if (url != null) photo.value = CatalogPhotoState(fetchCatalogPhoto(url))
+    }
+    return photo.value
+}
+
+internal suspend fun loadCatalogPhoto(productId: String, source: String): ImageBitmap? =
+    catalogPhotoRequestUrl(productId, source)?.let { fetchCatalogPhoto(it) }
+
+private suspend fun fetchCatalogPhoto(url: String): ImageBitmap? = try {
+    catalogImages.prepareGet(url) { accept(ContentType.Image.Any) }.execute { response ->
+        val bytes = response.bodyAsChannel().readRemaining(MaxImageBytes.toLong() + 1).readByteArray()
+        if (bytes.size in 1..MaxImageBytes) bytes.decodeToImageBitmap() else null
+    }
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
 }

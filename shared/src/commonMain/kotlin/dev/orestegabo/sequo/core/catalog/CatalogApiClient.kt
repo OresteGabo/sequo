@@ -124,6 +124,7 @@ private data class CatalogProductResponse(
     val cameraVerified: Boolean = false,
     val capturedAtLabel: String? = null,
     val imageUrl: String? = null,
+    val imageUrls: List<String> = emptyList(),
     val customizations: List<ProductOptionGroup> = emptyList(),
     val productReference: dev.orestegabo.sequo.model.SharedProductReference? = null,
 )
@@ -213,6 +214,7 @@ private fun CatalogProductResponse.toProduct(): SequoProduct =
         isCameraVerified = cameraVerified,
         capturedAtLabel = capturedAtLabel,
         imageUrl = imageUrl,
+        imageUrls = imageUrls,
         customizations = customizations,
         productReference = productReference,
     )

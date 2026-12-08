@@ -1,6 +1,7 @@
 package dev.orestegabo.sequo
 
 import dev.orestegabo.sequo.core.catalog.CatalogApiClient
+import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
 import dev.orestegabo.sequo.core.catalog.searchProducts
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -37,6 +38,32 @@ class CatalogApiClientTest {
             val actual = client.home().products.single().product
             assertTrue(actual.hasKnownPrice)
             assertEquals(0, actual.priceCfa)
+        }
+    }
+
+    @Test fun productPhotoGalleryKeepsTheCoverFirstAndShowsOnlyServerSuppliedPhotos() = runBlocking {
+        val cover = "/api/catalog/products/product-new/image"
+        val firstSupplement = "https://fixtures.invalid/shoe-side.jpg"
+        val secondSupplement = "https://fixtures.invalid/shoe-sole.jpg"
+        val listedPhotos = listOf(firstSupplement, cover, firstSupplement, "", "/api/catalog/products/other-product/image", secondSupplement)
+        val photoJson = listedPhotos.joinToString(",") { "\"$it\"" }
+        val galleryProduct = product.dropLast(1) + ""","imageUrl":"$cover","imageUrls":[$photoJson]}"""
+        withCatalog(response(merchantProducts = galleryProduct, globalProducts = galleryProduct)) { client ->
+            val catalog = client.home()
+            val expected = listOf(cover, firstSupplement, secondSupplement)
+            assertEquals(expected, catalog.products.single().product.catalogPhotoSources())
+            assertEquals(expected, catalog.shops.single().products.single().catalogPhotoSources())
+        }
+    }
+
+    @Test fun oldCatalogResponsesKeepShowingTheirSinglePhoto() = runBlocking {
+        val cover = "https://fixtures.invalid/bottle.jpg"
+        val singlePhoto = product.dropLast(1) + ""","imageUrl":"$cover"}"""
+        withCatalog(response(merchantProducts = singlePhoto, globalProducts = singlePhoto)) { client ->
+            assertEquals(listOf(cover), client.home().products.single().product.catalogPhotoSources())
+        }
+        withCatalog(response()) { client ->
+            assertTrue(client.home().products.single().product.catalogPhotoSources().isEmpty())
         }
     }
 

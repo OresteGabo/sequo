@@ -78,25 +78,6 @@ internal fun ProductDetailContent(
     }
 }
 
-@Composable
-private fun ProductDetailHero(product: SequoProduct) {
-    var photoActionProduct by remember(product.id) { mutableStateOf<SequoProduct?>(null) }
-    Box(Modifier.fillMaxWidth().height(280.dp).padding(horizontal = 20.dp)
-        .clip(RoundedCornerShape(24.dp))
-        .combinedClickable(onClick = { photoActionProduct = product }, onLongClick = { photoActionProduct = product })) {
-        CatalogProductImage(product, Modifier.fillMaxSize(), ContentScale.Crop)
-        PhotoAuthenticityBadge(product, onDark = true,
-            modifier = Modifier.align(Alignment.TopStart).padding(14.dp))
-        Surface(shape = CircleShape, color = Color.Black.copy(alpha = .45f),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp).size(40.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.ZoomIn, appText(Res.string.polish_view_photo), tint = Color.White, modifier = Modifier.size(21.dp))
-            }
-        }
-    }
-    photoActionProduct?.let { ProductPhotoActionDialog(it, onDismiss = { photoActionProduct = null }) }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProductDetailInfoCard(

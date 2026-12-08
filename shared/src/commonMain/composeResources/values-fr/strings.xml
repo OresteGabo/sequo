@@ -517,6 +517,8 @@
     <string name="polish_more_items">autres produits dans ce commerce</string>
     <string name="polish_discount">Réduction</string>
     <string name="polish_view_photo">Voir la photo du produit</string>
+    <string name="photo_gallery_position">Photo {index} sur {count}</string>
+    <string name="photo_gallery_unavailable">Impossible de charger cette photo.</string>
     <string name="polish_more_options">À découvrir aussi</string>
     <string name="polish_same_shop">Même commerce</string>
     <string name="polish_other_shops">Autres commerces</string>

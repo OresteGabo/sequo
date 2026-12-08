@@ -74,6 +74,7 @@ internal data class SequoProduct(
     val customizations: List<ProductOptionGroup> = emptyList(),
     val productReference: SharedProductReference? = null,
     val hasKnownPrice: Boolean = true,
+    val imageUrls: List<String> = emptyList(),
 ) {
     val hasDiscount: Boolean
         get() = originalPriceCfa != null && originalPriceCfa > priceCfa

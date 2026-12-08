@@ -28,6 +28,7 @@ import dev.orestegabo.sequo.domain.*
 import dev.orestegabo.sequo.logic.*
 import dev.orestegabo.sequo.model.*
 import dev.orestegabo.sequo.core.platform.*
+import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
 import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequo.feature.settings.appCatalogText
 import dev.orestegabo.sequo.feature.settings.appText
@@ -470,17 +471,22 @@ internal fun ProductImage(
 internal fun ProductPhotoActionDialog(
     product: SequoProduct,
     onDismiss: () -> Unit,
+    source: String? = product.catalogPhotoSources().firstOrNull(),
+    loadedPhoto: CatalogPhotoState? = null,
+    photoNumber: Int? = null,
 ) {
     val exporter = rememberProductPhotoExporter()
     val scope = rememberCoroutineScope()
-    val image = imageResource(productImageResource(product))
+    val photo = loadedPhoto ?: rememberCatalogPhoto(product.id, source)
+    val image = photo.bitmap ?: if (source == null) imageResource(productImageResource(product)) else null
     val language = LocalAppLanguage.current
-    var statusMessage by remember(product.id, product.name) { mutableStateOf<String?>(null) }
+    var statusMessage by remember(product.id, source) { mutableStateOf<String?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.Start,
@@ -488,23 +494,20 @@ internal fun ProductPhotoActionDialog(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp),
+                    .height(285.dp),
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 12.dp,
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    Image(
-                        bitmap = image,
-                        contentDescription = product.name,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                    PhotoAuthenticityBadge(
-                        product = product,
-                        onDark = true,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                    )
+                    ProductPhotoPreview(product, source, photo, Modifier.fillMaxSize(), ContentScale.Fit)
+                    if (source != null && source == product.imageUrl?.trim() && photo.bitmap != null) {
+                        PhotoAuthenticityBadge(
+                            product = product,
+                            onDark = true,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                        )
+                    }
                 }
             }
             Surface(
@@ -530,14 +533,17 @@ internal fun ProductPhotoActionDialog(
                     ProductPhotoActionRow(
                         label = "Save Photo",
                         icon = Icons.Filled.Download,
+                        enabled = image != null,
                         onClick = {
-                            scope.launch {
-                                statusMessage = appText(Res.string.photo_action_saving, language)
-                                statusMessage = exporter.saveWatermarkedPhoto(
-                                    image = image,
-                                    fileName = product.photoExportFileName(),
-                                    productName = product.name,
-                                ).message.let { appText(it, language) }
+                            image?.let { currentImage ->
+                                scope.launch {
+                                    statusMessage = appText(Res.string.photo_action_saving, language)
+                                    statusMessage = exporter.saveWatermarkedPhoto(
+                                        image = currentImage,
+                                        fileName = product.photoExportFileName(photoNumber),
+                                        productName = product.name,
+                                    ).message.let { appText(it, language) }
+                                }
                             }
                         },
                     )
@@ -551,14 +557,17 @@ internal fun ProductPhotoActionDialog(
                     ProductPhotoActionRow(
                         label = "Share via...",
                         icon = Icons.Filled.Share,
+                        enabled = image != null,
                         onClick = {
-                            scope.launch {
-                                statusMessage = appText(Res.string.photo_action_preparing_share, language)
-                                statusMessage = exporter.sharePhoto(
-                                    image = image,
-                                    fileName = product.photoExportFileName(),
-                                    productName = product.name,
-                                ).message.let { appText(it, language) }
+                            image?.let { currentImage ->
+                                scope.launch {
+                                    statusMessage = appText(Res.string.photo_action_preparing_share, language)
+                                    statusMessage = exporter.sharePhoto(
+                                        image = currentImage,
+                                        fileName = product.photoExportFileName(photoNumber),
+                                        productName = product.name,
+                                    ).message.let { appText(it, language) }
+                                }
                             }
                         },
                     )
@@ -586,9 +595,11 @@ private fun ProductPhotoActionRow(
     label: String,
     icon: ImageVector,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         color = Color.Transparent,
     ) {
         Row(
@@ -603,14 +614,14 @@ private fun ProductPhotoActionRow(
                 text = label,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f),
                 modifier = Modifier.size(26.dp),
             )
         }
@@ -622,14 +633,15 @@ private fun ProductPhotoActionDivider() {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
 }
 
-private fun SequoProduct.photoExportFileName(): String {
+private fun SequoProduct.photoExportFileName(photoNumber: Int?): String {
     val base = listOf(id, name)
         .firstOrNull { it.isNotBlank() }
         ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
         ?.trim('_')
         ?.ifBlank { null }
         ?: "sequo-photo"
-    return "sequo_$base.jpg"
+    val suffix = photoNumber?.let { "_$it" }.orEmpty()
+    return "sequo_$base$suffix.jpg"
 }
 
 internal fun productImageResource(product: SequoProduct): DrawableResource {
