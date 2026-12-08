@@ -13,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.feature.settings.AppLanguage
 import dev.orestegabo.sequo.feature.settings.appText
@@ -112,15 +111,13 @@ internal fun CatalogSearchContent(
                 group.chunked(2).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         row.forEach { listing ->
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(listing.shop.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                FlashProductCard(
-                                    shop = listing.shop, product = listing.product,
-                                    onAddProduct = onAddProduct,
-                                    onNegotiateClick = { onProductSelected(listing) },
-                                    onProductClick = { onProductSelected(listing) },
-                                )
-                            }
+                            FlashProductCard(
+                                shop = listing.shop, product = listing.product,
+                                onAddProduct = onAddProduct,
+                                onNegotiateClick = { onProductSelected(listing) },
+                                onProductClick = { onProductSelected(listing) },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
                     }

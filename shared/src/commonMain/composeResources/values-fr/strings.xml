@@ -119,6 +119,8 @@
     <string name="home_search_placeholder">Produit ou boutique</string>
     <string name="home_close_search">Fermer</string>
     <string name="home_add">Ajouter</string>
+    <string name="home_choose_options">Choisir les options pour</string>
+    <string name="home_price_unavailable">Prix indisponible</string>
     <string name="home_view">Voir</string>
     <string name="home_make_offer">Offrir</string>
     <string name="bargain_detail_default">Envoyez une offre puis actualisez pour voir la réponse du vendeur. Seul un prix accepté peut être utilisé dans le panier.</string>

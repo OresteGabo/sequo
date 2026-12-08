@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.tooling.preview.Preview
@@ -258,39 +259,98 @@ internal fun FlashProductCard(
     onProductClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    Surface(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(onClick = onProductClick, modifier = Modifier.fillMaxWidth().aspectRatio(1.05f),
-                shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Box {
-                    CatalogProductImage(product, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    PhotoAuthenticityBadge(product, compact = true, onDark = true,
-                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp))
-                    ProductDiscountBadge(product, compact = false, onDark = true,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(8.dp))
+    val hasOptions = product.customizations.isNotEmpty()
+    val addLabel = appText(if (hasOptions) Res.string.home_choose_options else Res.string.home_add)
+    val seller = listOfNotNull(
+        shop.name,
+        shop.area?.takeIf { it.isNotBlank() && !it.equals(shop.name, ignoreCase = true) },
+    ).joinToString(" · ")
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.clickable(onClick = onProductClick)) {
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(1f)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                CatalogProductImage(
+                    product, Modifier.fillMaxSize(), ContentScale.Crop, contentDescription = null,
+                )
+                ProductDiscountBadge(
+                    product, compact = true, onDark = true,
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                )
+                PhotoAuthenticityBadge(
+                    product, compact = true, onDark = true,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                )
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ListingPriceChip(product, onNegotiateClick, Modifier.weight(1f, fill = false))
+                    IconButton(
+                        onClick = { if (hasOptions) onProductClick() else onAddProduct(product.id) },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(40.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shadowElevation = 2.dp,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Add, "$addLabel ${product.name}", Modifier.size(20.dp))
+                            }
+                        }
+                    }
                 }
             }
-            Text(product.name, modifier = Modifier.clickable(onClick = onProductClick),
-                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(shop.area ?: shop.name, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(formatProductPrice(product), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                if (product.isNegotiable) IconButton(onClick = onNegotiateClick) {
-                    Icon(Icons.Filled.LocalOffer, appText(Res.string.home_make_offer), Modifier.size(19.dp),
-                        tint = MaterialTheme.colorScheme.primary)
-                }
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    product.name, style = MaterialTheme.typography.titleSmall,
+                    minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    seller, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             }
-            Button(onClick = if (product.customizations.isEmpty()) ({ onAddProduct(product.id) }) else onProductClick,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
-                Icon(Icons.Filled.Add, null, Modifier.size(17.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(appText(Res.string.home_add), style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun ListingPriceChip(product: SequoProduct, onNegotiateClick: () -> Unit, modifier: Modifier) {
+    val price = if (product.hasKnownPrice) formatProductPrice(product) else appText(Res.string.home_price_unavailable)
+    val interaction = if (product.isNegotiable) {
+        Modifier.heightIn(min = 48.dp).clickable(
+            onClickLabel = appText(Res.string.home_make_offer) + " " + product.name,
+            role = Role.Button, onClick = onNegotiateClick,
+        )
+    } else Modifier
+    Surface(
+        modifier = modifier.padding(start = 2.dp, end = 2.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
+    ) {
+        Row(
+            modifier = interaction.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (product.isNegotiable) {
+                Icon(Icons.Filled.LocalOffer, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
             }
+            Text(price, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
         }
     }
 }

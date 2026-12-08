@@ -119,6 +119,8 @@
     <string name="home_search_placeholder">Search products or shops</string>
     <string name="home_close_search">Close search</string>
     <string name="home_add">Add</string>
+    <string name="home_choose_options">Choose options for</string>
+    <string name="home_price_unavailable">Price unavailable</string>
     <string name="home_view">View</string>
     <string name="home_make_offer">Make an offer</string>
     <string name="bargain_detail_default">Send an offer and refresh for the seller’s reply. Only an accepted price can be used in the basket.</string>
