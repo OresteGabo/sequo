@@ -18,6 +18,9 @@ xcuserdata/
 DerivedData/
 *.xcodeproj/project.xcworkspace/xcuserdata/
 *.xcodeproj/xcshareddata/xcschemes/
+!iosApp/iosApp.xcodeproj/xcshareddata/xcschemes/
+iosApp/iosApp.xcodeproj/xcshareddata/xcschemes/*
+!iosApp/iosApp.xcodeproj/xcshareddata/xcschemes/iosApp.xcscheme
 .swiftpm/
 .netrc
 
@@ -28,3 +31,13 @@ DerivedData/
 !*.xcodeproj/project.xcworkspace/
 !*.xcworkspace/contents.xcworkspacedata
 **/xcshareddata/WorkspaceSettings.xcsettings
+
+# --- TestFlight upload workspace and local signing material ---
+/.testflight/
+*.xcarchive/
+*.xcdistributionlogs/
+*.ipa
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile

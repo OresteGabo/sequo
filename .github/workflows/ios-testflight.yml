@@ -1,0 +1,220 @@
+name: iOS TestFlight
+
+on:
+  push:
+    branches: [beta]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upload:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    # Manual runs from other refs also upload to the same App Store Connect app.
+    concurrency:
+      group: ios-testflight-delivery-sequo
+      cancel-in-progress: false
+    env:
+      IOS_PROJECT: iosApp/iosApp.xcodeproj
+      IOS_SCHEME: iosApp
+      IOS_BUNDLE_ID: dev.orestegabo.sequo.Sequo
+      IOS_TEAM_ID: V2BJSBRM66
+
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21 and Gradle caching
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            **/*.gradle.kts
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+
+      - name: Select the runner's active Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          developer_dir=$(xcode-select --print-path)
+          export DEVELOPER_DIR="$developer_dir"
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [[ ! "$sdk" =~ ^[0-9]+(\.[0-9]+)*$ || ${sdk%%.*} -lt 26 ]]; then
+            printf 'This workflow requires the iOS 26 SDK or newer. Active SDK is %s.\n' "$sdk" >&2
+            exit 1
+          fi
+          printf 'DEVELOPER_DIR=%s\n' "$developer_dir" >> "$GITHUB_ENV"
+
+      - name: Install distribution signing assets
+        id: signing
+        shell: bash
+        env:
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: bash scripts/testflight_ci_signing.sh prepare
+
+      - name: Resolve release metadata and the next build number
+        id: release
+        shell: bash
+        env:
+          ASC_KEY_PATH: ${{ steps.signing.outputs.api_key_path }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          build_dir="$RUNNER_TEMP/sequo-testflight-build"
+          mkdir -p "$build_dir"
+          xcodebuild -project "$IOS_PROJECT" -scheme "$IOS_SCHEME" \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -showBuildSettings -json > "$build_dir/build-settings.json"
+
+          metadata=$(python3 - "$build_dir/build-settings.json" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+
+          targets = json.loads(Path(sys.argv[1]).read_text())
+          apps = [row['buildSettings'] for row in targets
+                  if row.get('target') == os.environ['IOS_SCHEME']]
+          if len(apps) != 1:
+              sys.exit('The shared iOS scheme must resolve to one app target.')
+          settings = apps[0]
+          if (settings['PRODUCT_BUNDLE_IDENTIFIER'] != os.environ['IOS_BUNDLE_ID'] or
+                  settings['DEVELOPMENT_TEAM'] != os.environ['IOS_TEAM_ID']):
+              sys.exit('The Release app or team differs from the signing target.')
+          version = settings['MARKETING_VERSION']
+          build = settings['CURRENT_PROJECT_VERSION']
+          product = settings['FULL_PRODUCT_NAME']
+          if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}', version):
+              sys.exit('The iOS marketing version could not be resolved.')
+          if not re.fullmatch(r'[^/\t\r\n]+\.app', product):
+              sys.exit('The scheme must produce an application bundle.')
+          print(f'{version}\t{build}\t{product}')
+          PY
+          )
+          IFS=$'\t' read -r version project_build product <<< "$metadata"
+          build=$(python3 scripts/testflight_builds.py next \
+            --bundle-id "$IOS_BUNDLE_ID" --marketing-version "$version" \
+            --project-build "$project_build" --run-number "$GITHUB_RUN_NUMBER" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT")
+          printf 'build=%s\nversion=%s\nproduct=%s\ndir=%s\n' \
+            "$build" "$version" "$product" "$build_dir" >> "$GITHUB_OUTPUT"
+          printf 'Archiving %s %s (%s) with scheme %s.\n' "$IOS_BUNDLE_ID" "$version" "$build" "$IOS_SCHEME"
+
+      - name: Archive the app and its Kotlin Release framework
+        shell: bash
+        env:
+          BUILD_DIR: ${{ steps.release.outputs.dir }}
+          BUILD_NUMBER: ${{ steps.release.outputs.build }}
+          IOS_PROFILE_UUID: ${{ steps.signing.outputs.profile_uuid }}
+          IOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.signing_identity_sha1 }}
+          OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED: 'NO'
+        run: |
+          set -euo pipefail
+          xcodebuild -project "$IOS_PROJECT" -scheme "$IOS_SCHEME" \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -hideShellScriptEnvironment -derivedDataPath "$BUILD_DIR/DerivedData" \
+            -archivePath "$BUILD_DIR/Sequo.xcarchive" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            TESTFLIGHT_CODE_SIGN_STYLE=Manual \
+            TESTFLIGHT_CODE_SIGN_IDENTITY="$IOS_SIGNING_IDENTITY" \
+            TESTFLIGHT_PROVISIONING_PROFILE="$IOS_PROFILE_UUID" \
+            archive
+
+      - name: Export and verify the signed IPA
+        id: export
+        shell: bash
+        env:
+          BUILD_DIR: ${{ steps.release.outputs.dir }}
+          BUILD_NUMBER: ${{ steps.release.outputs.build }}
+          VERSION: ${{ steps.release.outputs.version }}
+          PRODUCT: ${{ steps.release.outputs.product }}
+          IOS_PROFILE_UUID: ${{ steps.signing.outputs.profile_uuid }}
+          IOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.signing_identity_sha1 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, plistlib, sys
+          from pathlib import Path
+
+          env = os.environ
+          root = Path(env['BUILD_DIR'])
+          app = root / 'Sequo.xcarchive' / 'Products' / 'Applications' / env['PRODUCT']
+          info = plistlib.loads((app / 'Info.plist').read_bytes())
+          expected = {'CFBundleIdentifier': env['IOS_BUNDLE_ID'],
+                      'CFBundleShortVersionString': env['VERSION'],
+                      'CFBundleVersion': env['BUILD_NUMBER']}
+          if any(info.get(key) != value for key, value in expected.items()):
+              sys.exit('Archived bundle, version, or build differs from the upload plan.')
+          options = {'method': 'app-store-connect', 'destination': 'export',
+                     'teamID': env['IOS_TEAM_ID'], 'signingStyle': 'manual',
+                     'signingCertificate': env['IOS_SIGNING_IDENTITY'],
+                     'provisioningProfiles': {env['IOS_BUNDLE_ID']: env['IOS_PROFILE_UUID']},
+                     'manageAppVersionAndBuildNumber': False}
+          (root / 'ExportOptions.plist').write_bytes(plistlib.dumps(options))
+          PY
+          xcodebuild -exportArchive -archivePath "$BUILD_DIR/Sequo.xcarchive" \
+            -exportOptionsPlist "$BUILD_DIR/ExportOptions.plist" -exportPath "$BUILD_DIR/export"
+          python3 - <<'PY'
+          import os, plistlib, sys, zipfile
+          from pathlib import Path
+
+          env = os.environ
+          files = list((Path(env['BUILD_DIR']) / 'export').glob('*.ipa'))
+          if len(files) != 1:
+              sys.exit('Expected exactly one exported IPA.')
+          with zipfile.ZipFile(files[0]) as package:
+              info = plistlib.loads(package.read(f"Payload/{env['PRODUCT']}/Info.plist"))
+          expected = {'CFBundleIdentifier': env['IOS_BUNDLE_ID'],
+                      'CFBundleShortVersionString': env['VERSION'],
+                      'CFBundleVersion': env['BUILD_NUMBER']}
+          if any(info.get(key) != value for key, value in expected.items()):
+              sys.exit('Exported IPA metadata differs from the validated archive.')
+          with open(env['GITHUB_OUTPUT'], 'a') as output:
+              print(f'ipa={files[0]}', file=output)
+          PY
+
+      - name: Upload the IPA to TestFlight
+        shell: bash
+        env:
+          ASC_KEY_PATH: ${{ steps.signing.outputs.api_key_path }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          BUILD_NUMBER: ${{ steps.release.outputs.build }}
+          VERSION: ${{ steps.release.outputs.version }}
+          IPA_PATH: ${{ steps.export.outputs.ipa }}
+        run: |
+          set -euo pipefail
+          python3 scripts/testflight_builds.py check \
+            --bundle-id "$IOS_BUNDLE_ID" --marketing-version "$VERSION" --build "$BUILD_NUMBER"
+          xcrun altool --upload-app -f "$IPA_PATH" -t ios \
+            --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID" --p8-file-path "$ASC_KEY_PATH"
+          state=$(python3 scripts/testflight_builds.py status \
+            --bundle-id "$IOS_BUNDLE_ID" --marketing-version "$VERSION" --build "$BUILD_NUMBER") || state=UNVERIFIED
+          {
+            printf '### App Store Connect upload receipt\n\n'
+            printf 'Sequo %s (%s) · %s\n\n' "$VERSION" "$BUILD_NUMBER" "$IOS_BUNDLE_ID"
+            printf 'Apple processing state: %s\n' "$state"
+          } >> "$GITHUB_STEP_SUMMARY"
+          case "$state" in FAILED|INVALID) exit 1 ;; esac
+
+      - name: Remove the temporary keychain, profile and API key
+        if: always()
+        shell: bash
+        run: bash scripts/testflight_ci_signing.sh cleanup
