@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequo.ui.catalog.savedProductsTitle
 import dev.orestegabo.sequo.data.*
 import dev.orestegabo.sequo.design.SequoPageHeader
 import dev.orestegabo.sequo.domain.*
@@ -48,6 +49,7 @@ internal fun SequoTopAppBar(
     sectionSubtitle: String? = null,
     onMenuClick: () -> Unit,
     onSearchClick: () -> Unit,
+    onFavoritesClick: (() -> Unit)? = null,
     onNotificationsClick: () -> Unit,
     notificationUnreadCount: Int = 0,
     productListing: SequoProductListing? = null,
@@ -76,6 +78,11 @@ internal fun SequoTopAppBar(
         if (!productMode && currentDestination != SequoSection.Notifications) {
             if (searchAvailable) IconButton(onClick = onSearchClick) {
                 Icon(Icons.Filled.Search, appText(Res.string.cd_search), modifier = Modifier.size(23.dp))
+            }
+            onFavoritesClick?.let { openFavorites ->
+                IconButton(onClick = openFavorites) {
+                    Icon(Icons.Filled.FavoriteBorder, savedProductsTitle(), modifier = Modifier.size(23.dp))
+                }
             }
             IconButton(onClick = onNotificationsClick) {
                 BadgedBox(badge = { if (notificationUnreadCount > 0) Badge {

@@ -24,6 +24,13 @@ private class AndroidAppPreferencesStore(context: Context) : AppPreferencesStore
             .putBoolean("tap_feedback", preferences.tapFeedback).apply()
     }
 
+    override suspend fun getFavoriteOfferIds(): Set<String> =
+        preferences.getStringSet(FavoriteOfferIdsKey, null).orEmpty().toSet()
+
+    override suspend fun saveFavoriteOfferIds(offerIds: Set<String>) {
+        preferences.edit().putStringSet(FavoriteOfferIdsKey, offerIds).apply()
+    }
+
     override suspend fun getLanguage(): AppLanguage? =
         preferences.getString(LanguageKey, null)?.let { value ->
             runCatching { AppLanguage.valueOf(value) }.getOrNull()
@@ -44,6 +51,7 @@ private class AndroidAppPreferencesStore(context: Context) : AppPreferencesStore
 
     private companion object {
         const val PreferencesName = "sequo_app_preferences"
+        const val FavoriteOfferIdsKey = "favorite_offer_ids"
         const val LanguageKey = "language"
         const val ThemeKey = "theme"
     }

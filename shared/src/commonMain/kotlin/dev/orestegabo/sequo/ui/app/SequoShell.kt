@@ -101,6 +101,7 @@ internal fun SequoShell(
     val cartMutations = remember(currentUser?.id, isGuest) { Mutex() }
     var cartFailed by remember(currentUser?.id, isGuest) { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
+    var favoritesVisible by remember { mutableStateOf(false) }
     var selectedMarketTypeKey by remember { mutableStateOf("") }
     var browseMode by remember { mutableStateOf(CatalogBrowseMode.All) }
     var marketPage by remember { mutableStateOf<MarketPage>(MarketPage.Discovery) }
@@ -233,6 +234,7 @@ internal fun SequoShell(
 
     LaunchedEffect(openNotificationsRequest) {
         if (openNotificationsRequest > 0) {
+            favoritesVisible = false
             notificationBackDestination = SequoSection.Home
             currentDestination = SequoSection.Notifications
             searchVisible = false
@@ -251,12 +253,14 @@ internal fun SequoShell(
         hasNotificationOrigin = currentDestination == SequoSection.Notifications && notificationBackDestination != null,
         isHome = currentDestination == SequoSection.Home,
         marketPageOpen = marketPageOpen,
+        favoritesOpen = favoritesVisible,
     )
     fun handleBack() {
         when (backAction) {
             CustomerBackAction.CloseDrawer -> { scope.launch { drawerState.close() } }
             CustomerBackAction.CloseSearch -> { searchVisible = false }
             CustomerBackAction.CloseProduct -> { selectedProductListing = null }
+            CustomerBackAction.CloseFavorites -> { favoritesVisible = false }
             CustomerBackAction.NotificationOrigin -> {
                 currentDestination = notificationBackDestination ?: SequoSection.Home
                 notificationBackDestination = null
@@ -279,6 +283,7 @@ internal fun SequoShell(
     PlatformBackHandler(enabled = backAction != CustomerBackAction.None, onBack = ::handleBack)
 
     fun openCatalog(categoryKey: String = "", mode: CatalogBrowseMode = CatalogBrowseMode.All) {
+        favoritesVisible = false
         selectedMarketTypeKey = categoryKey
         browseMode = mode
         marketPage = MarketPage.Discovery
@@ -290,6 +295,7 @@ internal fun SequoShell(
     }
 
     fun navigateTo(destination: SequoSection) {
+        favoritesVisible = false
         if (destination == SequoSection.Markets) {
             openCatalog()
         } else {
@@ -324,7 +330,7 @@ internal fun SequoShell(
             topBar = {
                 SequoTopAppBar(
                     currentDestination = currentDestination,
-                    sectionTitle = if (currentDestination == SequoSection.Markets) {
+                    sectionTitle = if (favoritesVisible) savedProductsTitle() else if (currentDestination == SequoSection.Markets) {
                         when {
                             activeMarketShop != null -> activeMarketShop.name
                             marketPage is MarketPage.Directory -> marketDirectoryTitle()
@@ -332,7 +338,7 @@ internal fun SequoShell(
                             else -> null
                         }
                     } else null,
-                    sectionSubtitle = if (currentDestination == SequoSection.Markets) {
+                    sectionSubtitle = if (favoritesVisible) savedProductsSubtitle() else if (currentDestination == SequoSection.Markets) {
                         when {
                             activeMarketShop != null -> activeMarketShop.area ?: activeMarketShop.kind
                             browseMode != CatalogBrowseMode.All -> appText(browseMode.detailResource())
@@ -341,7 +347,11 @@ internal fun SequoShell(
                     } else null,
                     onMenuClick = { scope.launch { drawerState.open() } },
                     onSearchClick = { searchVisible = !searchVisible },
+                    onFavoritesClick = if (!favoritesVisible && (currentDestination == SequoSection.Home || currentDestination == SequoSection.Markets)) {
+                        { favoritesVisible = true; searchVisible = false }
+                    } else null,
                     onNotificationsClick = {
+                        favoritesVisible = false
                         notificationBackDestination = if (currentDestination == SequoSection.Notifications) {
                             SequoSection.Home
                         } else {
@@ -353,7 +363,7 @@ internal fun SequoShell(
                     },
                     notificationUnreadCount = notificationUnreadCount,
                     productListing = selectedProductListing,
-                    showBackButton = marketPageOpen || (notificationBackDestination != null && currentDestination == SequoSection.Notifications),
+                    showBackButton = favoritesVisible || marketPageOpen || (notificationBackDestination != null && currentDestination == SequoSection.Notifications),
                     onBackClick = ::handleBack,
                     modifier = Modifier.statusBarsPadding(),
                 )
@@ -457,6 +467,7 @@ internal fun SequoShell(
                         )
                     },
                     searchVisible = searchVisible,
+                    favoritesVisible = favoritesVisible,
                     onCloseSearch = { searchVisible = false },
                     selectedMarketTypeKey = selectedMarketTypeKey,
                     browseMode = browseMode,
@@ -524,6 +535,7 @@ internal fun SequoContentStage(
     ordersContent: @Composable () -> Unit,
     notificationsContent: @Composable () -> Unit,
     searchVisible: Boolean,
+    favoritesVisible: Boolean,
     onCloseSearch: () -> Unit,
     selectedMarketTypeKey: String,
     browseMode: CatalogBrowseMode,
@@ -613,6 +625,14 @@ internal fun SequoContentStage(
                 onAddNegotiated = onAddNegotiated,
             )
         }
+    } else if (favoritesVisible && catalog != null) {
+        SavedProductsContent(
+            catalog = catalog,
+            onAddProduct = onAddProduct,
+            onProductSelected = onProductSelected,
+            onBrowse = { onDestinationSelected(SequoSection.Markets) },
+            modifier = modifier,
+        )
     } else if (currentDestination == SequoSection.Markets && catalog != null && marketPage is MarketPage.Directory) {
         marketScrollStates.SaveableStateProvider("market-directory") {
             MarketShopDirectory(

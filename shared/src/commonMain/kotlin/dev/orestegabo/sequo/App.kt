@@ -8,6 +8,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import dev.orestegabo.sequo.core.catalog.rememberProductFavorites
+import dev.orestegabo.sequo.ui.catalog.LocalProductFavorites
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -65,6 +67,7 @@ fun App(
     openNotificationsRequest: Int = 0,
 ) {
     val appPreferencesStore = rememberAppPreferencesStore()
+    val productFavorites = rememberProductFavorites()
     val appScope = rememberCoroutineScope()
     var language by rememberSaveable { mutableStateOf(AppLanguage.English) }
     var themePreference by rememberSaveable { mutableStateOf(AppThemePreference.System) }
@@ -84,6 +87,7 @@ fun App(
     }
 
     CompositionLocalProvider(
+        LocalProductFavorites provides productFavorites,
         LocalShoppingPreferences provides ShoppingPreferencesControl(shoppingPreferences) { selected ->
             shoppingPreferences = selected
             appScope.launch { appPreferencesStore.saveShoppingPreferences(selected) }

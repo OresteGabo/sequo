@@ -21,6 +21,13 @@ private class IosAppPreferencesStore(
         userDefaults.setBool(preferences.tapFeedback, forKey = "tap_feedback")
     }
 
+    override suspend fun getFavoriteOfferIds(): Set<String> =
+        userDefaults.stringArrayForKey(FavoriteOfferIdsKey).orEmpty().filterIsInstance<String>().toSet()
+
+    override suspend fun saveFavoriteOfferIds(offerIds: Set<String>) {
+        userDefaults.setObject(offerIds.toList(), forKey = FavoriteOfferIdsKey)
+    }
+
     override suspend fun getLanguage(): AppLanguage? =
         userDefaults.stringForKey(LanguageKey)?.let { value ->
             runCatching { AppLanguage.valueOf(value) }.getOrNull()
@@ -40,6 +47,7 @@ private class IosAppPreferencesStore(
     }
 
     private companion object {
+        const val FavoriteOfferIdsKey = "favorite_offer_ids"
         const val LanguageKey = "language"
         const val ThemeKey = "theme"
     }
