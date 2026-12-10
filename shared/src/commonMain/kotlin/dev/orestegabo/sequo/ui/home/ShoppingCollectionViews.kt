@@ -13,12 +13,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CardGiftcard
-import androidx.compose.material.icons.filled.ChildCare
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Laptop
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationDrawerItem
@@ -26,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -96,14 +89,6 @@ internal fun ShoppingCollectionDrawerItems(
             }
         }
     }
-}
-
-private fun HomeShoppingNeed.drawerIcon(): ImageVector = when (this) {
-    HomeShoppingNeed.BackToSchool -> Icons.Filled.School
-    HomeShoppingNeed.SetUpHome -> Icons.Filled.Home
-    HomeShoppingNeed.WorkFromHome -> Icons.Filled.Laptop
-    HomeShoppingNeed.WelcomeBaby -> Icons.Filled.ChildCare
-    HomeShoppingNeed.GiftsAndCelebrations -> Icons.Filled.CardGiftcard
 }
 
 @Composable
