@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,10 +48,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
 import dev.orestegabo.sequo.core.catalog.marketShopIsOpen
 import dev.orestegabo.sequo.feature.settings.AppLanguage
 import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
@@ -61,6 +58,8 @@ import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.model.SequoProduct
 import dev.orestegabo.sequo.model.SequoShop
 import dev.orestegabo.sequo.ui.catalog.CatalogProductImage
+import dev.orestegabo.sequo.ui.catalog.ShopProductPhotoStack
+import dev.orestegabo.sequo.ui.catalog.shopPreviewPhotos
 import sequo.shared.generated.resources.Res
 import sequo.shared.generated.resources.home_see_all
 
@@ -75,7 +74,7 @@ internal fun MarketDiscoveryContent(
 ) {
     val french = LocalAppLanguage.current == AppLanguage.French
     val heroPhotos = remember(featuredShops) {
-        val storefrontPhotos = featuredShops.map(::marketStorefrontPhotos)
+        val storefrontPhotos = featuredShops.map { shopPreviewPhotos(it.products) }
         (storefrontPhotos.mapNotNull { it.firstOrNull() } + storefrontPhotos.flatten())
             .distinctBy { it.imageUrl }
             .take(2)
@@ -218,7 +217,7 @@ internal fun MarketStorefrontCard(
     val colors = MaterialTheme.colorScheme
     val french = LocalAppLanguage.current == AppLanguage.French
     val largeText = LocalDensity.current.fontScale >= 1.45f
-    val photos = remember(shop.products) { marketStorefrontPhotos(shop) }
+    val photos = remember(shop.products) { shopPreviewPhotos(shop.products) }
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
@@ -236,7 +235,7 @@ internal fun MarketStorefrontCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MarketStorefrontPhotoStack(photos, 40.dp)
+                        ShopProductPhotoStack(photos, 40.dp)
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.primary)
                     }
                 }
@@ -247,7 +246,7 @@ internal fun MarketStorefrontCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     MarketStorefrontInfo(shop, french, Modifier.weight(1f))
-                    if (photos.isNotEmpty()) MarketStorefrontPhotoStack(photos, if (compact) 36.dp else 46.dp)
+                    if (photos.isNotEmpty()) ShopProductPhotoStack(photos, if (compact) 36.dp else 46.dp)
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
@@ -314,29 +313,6 @@ private fun MarketStorefrontInfo(shop: SequoShop, french: Boolean, modifier: Mod
             }
         }
     }
-}
-
-@Composable
-private fun MarketStorefrontPhotoStack(photos: List<SequoProduct>, diameter: Dp) {
-    val stride = diameter * .55f
-    val colors = MaterialTheme.colorScheme
-    Box(Modifier.width(diameter + stride * (photos.size - 1)).height(diameter)) {
-        photos.forEachIndexed { index, product ->
-            Box(
-                Modifier.offset(x = stride * index).size(diameter).zIndex((photos.size - index).toFloat())
-                    .shadow(3.dp, CircleShape).clip(CircleShape).background(colors.surface).padding(2.dp),
-            ) {
-                CatalogProductImage(product, Modifier.fillMaxSize().clip(CircleShape), ContentScale.Crop, contentDescription = null)
-            }
-        }
-    }
-}
-
-private fun marketStorefrontPhotos(shop: SequoShop): List<SequoProduct> {
-    val sources = shop.products.map { it to it.catalogPhotoSources() }
-    val covers = sources.mapNotNull { (product, urls) -> urls.firstOrNull()?.let { product.copy(imageUrl = it) } }
-    val otherViews = sources.flatMap { (product, urls) -> urls.drop(1).map { product.copy(imageUrl = it) } }
-    return (covers + otherViews).distinctBy { it.imageUrl }.take(3)
 }
 
 internal fun marketAvailability(status: String, french: Boolean): String {

@@ -223,7 +223,7 @@ internal fun HomeContent(
                             onAction = { onDestinationSelected(SequoSection.Markets) },
                         )
                         selectedShops.take(2).forEach { shop ->
-                            ShopSummaryRow(shop = shop)
+                            ShopSummaryRow(shop = shop, showProductPhotos = true)
                         }
                     }
                 }
