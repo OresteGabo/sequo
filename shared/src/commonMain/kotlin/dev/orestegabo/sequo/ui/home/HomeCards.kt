@@ -272,13 +272,14 @@ internal fun FlashProductCard(
     val french = LocalAppLanguage.current == AppLanguage.French
     val addLabel = appText(if (hasOptions) Res.string.home_choose_options else Res.string.home_add)
     val fontScale = LocalDensity.current.fontScale
-    val darkInk = lerp(SequoOnSurface, SequoPrimary, 0.24f)
+    val colors = MaterialTheme.colorScheme
     var showPhotoActions by remember(product.id) { mutableStateOf(false) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.55f)),
     ) {
         BoxWithConstraints(
             Modifier.fillMaxWidth().combinedClickable(
@@ -288,101 +289,66 @@ internal fun FlashProductCard(
                 onLongClick = { showPhotoActions = true },
             ),
         ) {
-            val stackedActions = maxWidth < (138 * fontScale).dp
-            CatalogProductImage(product, Modifier.matchParentSize(), ContentScale.Crop, contentDescription = null)
-            Column(
-                modifier = Modifier.fillMaxWidth().heightIn(min = maxWidth * 1.28f),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        ListingShopRating(shop, french, darkInk)
-                        if (product.hasDiscount || product.isCameraVerified) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                ProductDiscountBadge(product, compact = true, onDark = true)
-                                PhotoAuthenticityBadge(product, compact = true, onDark = true)
+            val photoHeight = maxWidth * 0.92f
+            val stackFooter = maxWidth < (138 * fontScale).dp
+            Column(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().heightIn(min = photoHeight)) {
+                    CatalogProductImage(product, Modifier.matchParentSize(), ContentScale.Crop, contentDescription = null)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            ListingShopRating(shop, french)
+                            if (product.hasDiscount || product.isCameraVerified) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    ProductDiscountBadge(product, compact = true)
+                                    if (product.isCameraVerified) {
+                                        Surface(shape = CircleShape, color = colors.surface) {
+                                            PhotoAuthenticityBadge(product, compact = true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (favorites != null && product.id.isNotBlank()) {
+                            val favoriteLabel = if (favorite) {
+                                if (french) "Retirer des favoris" else "Remove from favorites"
+                            } else {
+                                if (french) "Ajouter aux favoris" else "Add to favorites"
+                            }
+                            IconToggleButton(
+                                checked = favorite,
+                                onCheckedChange = { scope.launch { favorites.toggle(product.id) } },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(34.dp).background(colors.surface, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        if (favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                        contentDescription = "$favoriteLabel · ${product.name}",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = if (favorite) colors.primary else colors.onSurface,
+                                    )
+                                }
                             }
                         }
                     }
-                    if (favorites != null && product.id.isNotBlank()) {
-                        val favoriteLabel = if (favorite) {
-                            if (french) "Retirer des favoris" else "Remove from favorites"
-                        } else {
-                            if (french) "Ajouter aux favoris" else "Add to favorites"
-                        }
-                        IconToggleButton(
-                            checked = favorite,
-                            onCheckedChange = { scope.launch { favorites.toggle(product.id) } },
-                            modifier = Modifier.size(48.dp).clip(CircleShape)
-                                .background(if (favorite) SequoSurface else darkInk.copy(alpha = 0.82f)),
-                        ) {
-                            Icon(
-                                if (favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = "$favoriteLabel · ${product.name}",
-                                modifier = Modifier.size(21.dp),
-                                tint = if (favorite) SequoPrimary else Color.White,
-                            )
-                        }
-                    }
                 }
-                Spacer(Modifier.height(36.dp))
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to darkInk.copy(alpha = 0f),
-                                0.20f to darkInk.copy(alpha = 0.92f),
-                                1f to darkInk,
-                            ),
-                        )
-                        .padding(start = 11.dp, end = 8.dp, top = 27.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(
-                        product.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = if (fontScale >= 1.3f) 3 else 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        shop.name,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.83f),
-                        maxLines = if (fontScale >= 1.3f) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    val addButton: @Composable () -> Unit = {
-                        FilledIconButton(
-                            onClick = { if (hasOptions) onProductClick() else onAddProduct(product.id) },
-                            modifier = Modifier.size(48.dp),
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = SequoPrimary, contentColor = Color.White,
-                            ),
-                        ) {
-                            Icon(Icons.Filled.Add, "$addLabel ${product.name}", Modifier.size(20.dp))
-                        }
-                    }
-                    if (stackedActions) {
-                        ListingPriceChip(product, onNegotiateClick)
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { addButton() }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ListingPriceChip(product, onNegotiateClick, Modifier.weight(1f))
-                            addButton()
-                        }
-                    }
-                }
+                ListingProductFooter(
+                    shop = shop,
+                    product = product,
+                    stackFooter = stackFooter,
+                    addLabel = addLabel,
+                    onAddClick = { if (hasOptions) onProductClick() else onAddProduct(product.id) },
+                    onNegotiateClick = onNegotiateClick,
+                )
             }
         }
     }
@@ -392,8 +358,60 @@ internal fun FlashProductCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ListingShopRating(shop: SequoShop, french: Boolean, darkInk: Color) {
+private fun ListingProductFooter(
+    shop: SequoShop,
+    product: SequoProduct,
+    stackFooter: Boolean,
+    addLabel: String,
+    onAddClick: () -> Unit,
+    onNegotiateClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(start = 11.dp, top = 9.dp, end = 4.dp, bottom = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.End),
+    ) {
+        Column(
+            modifier = (if (stackFooter) Modifier.fillMaxWidth() else Modifier.weight(1f))
+                .align(Alignment.Bottom),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                product.name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                shop.name,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            ListingPriceChip(product, onNegotiateClick)
+        }
+        IconButton(onClick = onAddClick, modifier = Modifier.size(48.dp).align(Alignment.Bottom)) {
+            Box(
+                modifier = Modifier.size(34.dp).background(colors.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = "$addLabel ${product.name}",
+                    modifier = Modifier.size(19.dp),
+                    tint = colors.onPrimaryContainer,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListingShopRating(shop: SequoShop, french: Boolean) {
     val score = shop.rating?.trim()?.takeIf { it.replace(',', '.').toDoubleOrNull()?.let { score -> score in 0.0..5.0 } == true } ?: return
     val rating = if (french) score.replace('.', ',') else score.replace(',', '.')
     val label = if (french) "Note de la boutique ${shop.name}, $rating sur 5" else "Shop rating for ${shop.name}, $rating out of 5"
@@ -401,15 +419,15 @@ private fun ListingShopRating(shop: SequoShop, french: Boolean, darkInk: Color) 
     Surface(
         modifier = Modifier.clearAndSetSemantics { contentDescription = label },
         shape = CircleShape,
-        color = darkInk.copy(alpha = 0.82f),
-        contentColor = Color.White,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(12.dp), tint = Color(0xFFFFD08A))
+            Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
             Text(
                 if (french) "$rating · boutique" else "$rating · shop",
                 style = MaterialTheme.typography.labelMedium,
@@ -420,7 +438,7 @@ private fun ListingShopRating(shop: SequoShop, french: Boolean, darkInk: Color) 
 }
 
 @Composable
-private fun ListingPriceChip(product: SequoProduct, onNegotiateClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ListingPriceChip(product: SequoProduct, onNegotiateClick: () -> Unit) {
     val price = if (product.hasKnownPrice) formatProductPrice(product) else appText(Res.string.home_price_unavailable)
     val interaction = if (product.isNegotiable) {
         Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable(
@@ -430,7 +448,7 @@ private fun ListingPriceChip(product: SequoProduct, onNegotiateClick: () -> Unit
         )
     } else Modifier
     Row(
-        modifier = modifier.then(interaction),
+        modifier = interaction,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -439,10 +457,10 @@ private fun ListingPriceChip(product: SequoProduct, onNegotiateClick: () -> Unit
                 Icons.Filled.LocalOffer,
                 contentDescription = null,
                 modifier = Modifier.size(14.dp),
-                tint = MaterialTheme.colorScheme.tertiaryContainer,
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
-        Text(price, color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        Text(price, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
     }
 }
 
