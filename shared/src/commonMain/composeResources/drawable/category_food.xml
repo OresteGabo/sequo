@@ -1,0 +1,55 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+
+    <!-- Steam and the bowl's grounding shadow -->
+    <path
+        android:fillColor="#753924"
+        android:fillAlpha="0.14"
+        android:pathData="M12,54 C12,52 21,51 32,51 C43,51 52,52 52,54 C52,56 43,57 32,57 C21,57 12,56 12,54 Z" />
+    <path
+        android:strokeColor="#C16C48"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round"
+        android:pathData="M22,23 C18,20 23,18 22,14 M31,21 C35,17 28,15 32,9 M41,23 C38,19 43,18 42,15" />
+
+    <!-- Bowl body and glazed lip -->
+    <path
+        android:fillColor="#873D46"
+        android:pathData="M9,33 C10,47 19,54 32,54 C45,54 54,46 55,33 Z" />
+    <path
+        android:fillColor="#F47B5B"
+        android:pathData="M10,33 C14,36 22,38 32,38 C42,38 50,36 54,33 C52,43 46,51 34,52 C21,53 13,46 10,33 Z" />
+    <path
+        android:fillColor="#DF5C50"
+        android:pathData="M34,52 C42,49 47,44 48,36 L54,33 C52,44 45,51 34,52 Z" />
+    <path
+        android:strokeColor="#FFB990"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:pathData="M16,41 C18,44 21,46 24,47" />
+    <path
+        android:fillColor="#873D46"
+        android:pathData="M8.5,32.5 C8.5,28 19,24.5 32,24.5 C45,24.5 55.5,28 55.5,32.5 C55.5,37 45,41 32,41 C19,41 8.5,37 8.5,32.5 Z" />
+    <path
+        android:fillColor="#FFF1CE"
+        android:pathData="M10,32.5 C10,28.7 20,26 32,26 C44,26 54,28.7 54,32.5 C54,36.3 44,39.4 32,39.4 C20,39.4 10,36.3 10,32.5 Z" />
+    <path
+        android:fillColor="#F6AA45"
+        android:pathData="M14,32.8 C14,30 22,27.8 32,27.8 C42,27.8 50,30 50,32.8 C50,35.6 42,37.6 32,37.6 C22,37.6 14,35.6 14,32.8 Z" />
+
+    <!-- Toasted rice and fresh garnish -->
+    <path
+        android:strokeColor="#FFE294"
+        android:strokeWidth="1.65"
+        android:strokeLineCap="round"
+        android:pathData="M18,32.6 L21,32 M25,30.5 L28,30.8 M27,34.5 L30,35 M40,35.1 L43,34.4 M45,31.5 L47,32" />
+    <path
+        android:fillColor="#266956"
+        android:pathData="M34,34 C29,34 28,30.4 28,28 C31.7,28.3 34.1,29.3 35,31.3 C36,28.4 39,27.5 42.6,28 C41.7,31.6 38.8,34 34,34 Z" />
+    <path
+        android:fillColor="#77AC63"
+        android:pathData="M35,32 C36,29.8 38.5,28.5 41,28.5 C39.9,30.6 37.7,31.9 35,32 Z" />
+</vector>

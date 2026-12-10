@@ -2,6 +2,8 @@ package dev.orestegabo.sequo.ui.home
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicTextField
@@ -31,9 +33,7 @@ import androidx.compose.ui.text.style.*
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
 import dev.orestegabo.sequo.data.*
 import dev.orestegabo.sequo.domain.*
@@ -299,35 +299,61 @@ internal fun MarketplaceCategoryBubble(
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember(type.key) { mutableStateOf(false) }
-    Column(modifier.width(76.dp)
-        .semantics(mergeDescendants = true) { this.selected = selected; role = Role.Tab }
-        .combinedClickable(onClick = onClick, onLongClick = { menuExpanded = true }),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val tileScale by animateFloatAsState(if (pressed) 0.96f else 1f, label = "Category press")
+    val menuAction = appText(when {
+        pinned -> Res.string.home_unpin_category
+        canTogglePinned -> Res.string.home_pin_category
+        else -> Res.string.home_pinned_max
+    })
+
+    Column(
+        modifier = modifier.width(76.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .semantics { this.selected = selected }
+            .combinedClickable(
+                interactionSource = interactions,
+                indication = LocalIndication.current,
+                role = Role.Tab,
+                onClick = onClick,
+                onLongClick = { menuExpanded = true },
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
         Box {
-            Surface(modifier = Modifier.size(56.dp), shape = RoundedCornerShape(18.dp),
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(type.icon, null, Modifier.size(24.dp),
-                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            if (pinned) Icon(Icons.Filled.PushPin, null,
-                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(12.dp),
-                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary)
+            MarketplaceCategoryTile(
+                type = type,
+                selected = selected,
+                pinned = pinned,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = tileScale
+                    scaleY = tileScale
+                },
+            )
             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                DropdownMenuItem(text = { Text(appText(when {
-                    pinned -> Res.string.home_unpin_category
-                    canTogglePinned -> Res.string.home_pin_category
-                    else -> Res.string.home_pinned_max
-                })) }, leadingIcon = { PushPinActionIcon(showAdd = !pinned, enabled = canTogglePinned) },
-                    enabled = canTogglePinned, onClick = { menuExpanded = false; onTogglePinned() })
+                DropdownMenuItem(
+                    text = { Text(menuAction) },
+                    leadingIcon = { PushPinActionIcon(showAdd = !pinned, enabled = canTogglePinned) },
+                    enabled = canTogglePinned,
+                    onClick = {
+                        menuExpanded = false
+                        onTogglePinned()
+                    },
+                )
             }
         }
-        Text(appCatalogText(type.title), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium,
+        Text(
+            text = appCatalogText(type.title),
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.labelLarge,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

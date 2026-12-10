@@ -1,16 +1,6 @@
 package dev.orestegabo.sequo.core.catalog
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Checkroom
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.LocalDining
-import androidx.compose.material.icons.filled.LocalFlorist
-import androidx.compose.material.icons.filled.LocalGroceryStore
-import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material.icons.filled.LocalPharmacy
-import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
 import dev.orestegabo.sequo.model.ProductOptionGroup
 import dev.orestegabo.sequo.model.SequoProduct
@@ -183,7 +173,6 @@ private fun CatalogCategoryResponse.toShopType(): SequoShopType =
         key = key,
         title = title,
         supportLabel = supportLabel,
-        icon = iconForCategory(key),
         accent = accentHex.toColorOrDefault(),
     )
 
@@ -227,21 +216,8 @@ private val fallbackCategory = SequoShopType(
     key = "all",
     title = "All",
     supportLabel = "Catalog",
-    icon = Icons.Filled.Storefront,
     accent = Color(0xFF286A46),
 )
-
-private fun iconForCategory(key: String): ImageVector =
-    when (key.lowercase()) {
-        "food" -> Icons.Filled.LocalDining
-        "grocery" -> Icons.Filled.LocalGroceryStore
-        "fashion" -> Icons.Filled.Checkroom
-        "electronics" -> Icons.Filled.Devices
-        "pharmacy" -> Icons.Filled.LocalPharmacy
-        "beauty" -> Icons.Filled.LocalFlorist
-        "bargains" -> Icons.Filled.LocalOffer
-        else -> Icons.Filled.Storefront
-    }
 
 private fun String.toColorOrDefault(): Color {
     val sanitized = removePrefix("#")

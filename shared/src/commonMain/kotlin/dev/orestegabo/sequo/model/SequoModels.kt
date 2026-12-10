@@ -103,7 +103,6 @@ internal data class SequoShopType(
     val key: String,
     val title: String,
     val supportLabel: String,
-    val icon: ImageVector,
     val accent: Color,
 )
 

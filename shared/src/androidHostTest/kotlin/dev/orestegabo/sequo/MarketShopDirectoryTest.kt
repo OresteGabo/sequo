@@ -1,7 +1,5 @@
 package dev.orestegabo.sequo
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.ui.graphics.Color
 import dev.orestegabo.sequo.core.catalog.CatalogSnapshot
 import dev.orestegabo.sequo.core.catalog.MarketShopDirectorySort
@@ -66,7 +64,7 @@ class MarketShopDirectoryTest {
 
     private fun snapshot(shops: List<SequoShop>, categoriesByProductId: Map<String, String> = emptyMap()) = CatalogSnapshot(
         categories = listOf("food", "footwear", "empty").map { key ->
-            SequoShopType(key, key, key, Icons.Filled.Storefront, Color.Black)
+            SequoShopType(key, key, key, Color.Black)
         },
         shops = shops,
         products = shops.flatMap { shop -> shop.products.map { SequoProductListingRecord(shop, it, categoriesByProductId[it.id], null) } },
