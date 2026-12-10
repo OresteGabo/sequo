@@ -61,7 +61,7 @@
     <string name="nav_home_title">SEQUO</string>
     <string name="nav_home_subtitle">Choose your destination in the basket</string>
     <string name="nav_markets_title">Markets</string>
-    <string name="nav_markets_subtitle">Verified Lome sellers</string>
+    <string name="nav_markets_subtitle">Shops in Lomé</string>
     <string name="nav_basket_title">Cart</string>
     <string name="nav_basket_subtitle">Review and checkout</string>
     <string name="nav_orders_title">Orders</string>
@@ -473,6 +473,9 @@
     <string name="drawer_help_detail">Delivery, payments and returns</string>
     <string name="browse_product_type">Product type</string>
     <string name="browse_shop_area">Shop area</string>
+    <string name="market_all_areas">All neighborhoods</string>
+    <string name="market_shop_category">Category</string>
+    <string name="market_open_now">Open now</string>
     <string name="browse_expand_filters">Show options</string>
     <string name="browse_collapse_filters">Hide options</string>
     <string name="browse_shop_one">shop</string>

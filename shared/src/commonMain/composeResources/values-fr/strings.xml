@@ -60,8 +60,8 @@
     <string name="onboarding_deals_subtitle">Reperez les produits en promo, gardez vos favoris et revenez quand le bon prix apparait.</string>
     <string name="nav_home_title">SEQUO</string>
     <string name="nav_home_subtitle">Choisissez votre destination dans le panier</string>
-    <string name="nav_markets_title">Marches</string>
-    <string name="nav_markets_subtitle">Vendeurs verifies a Lome</string>
+    <string name="nav_markets_title">Marchés</string>
+    <string name="nav_markets_subtitle">Commerces de Lomé</string>
     <string name="nav_basket_title">Panier</string>
     <string name="nav_basket_subtitle">Verifier et payer</string>
     <string name="nav_orders_title">Commandes</string>
@@ -473,6 +473,9 @@
     <string name="drawer_help_detail">Livraison, paiements et retours</string>
     <string name="browse_product_type">Type de produit</string>
     <string name="browse_shop_area">Quartier</string>
+    <string name="market_all_areas">Tous les quartiers</string>
+    <string name="market_shop_category">Catégorie</string>
+    <string name="market_open_now">Ouvert maintenant</string>
     <string name="browse_expand_filters">Afficher les options</string>
     <string name="browse_collapse_filters">Masquer les options</string>
     <string name="browse_shop_one">commerce</string>

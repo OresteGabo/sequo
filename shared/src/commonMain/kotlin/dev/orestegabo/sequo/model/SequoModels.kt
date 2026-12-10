@@ -91,6 +91,7 @@ internal data class SequoShop(
     val rating: String?,
     val consolidation: String?,
     val products: List<SequoProduct>,
+    val id: String? = null,
 )
 
 internal data class SequoProductListing(

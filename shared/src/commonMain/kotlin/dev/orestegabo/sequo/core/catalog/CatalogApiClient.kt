@@ -35,6 +35,9 @@ internal class CatalogApiClient(
 
         return response.toCatalogSnapshot()
     }
+
+    suspend fun weeklyRanking(): WeeklyMarketRanking =
+        httpClient.get("/api/catalog/weekly-ranking").body()
 }
 
 internal data class CatalogSnapshot(
@@ -196,6 +199,7 @@ private fun MerchantStorefrontResponse.toShop(): SequoShop =
         rating = rating?.takeIf { it.isNotBlank() },
         consolidation = consolidation?.takeIf { it.isNotBlank() },
         products = products.map { it.toProduct() },
+        id = id.takeIf(String::isNotBlank),
     )
 
 private fun CatalogProductResponse.toProduct(): SequoProduct =

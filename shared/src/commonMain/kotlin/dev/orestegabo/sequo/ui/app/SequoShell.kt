@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
@@ -29,6 +30,7 @@ import dev.orestegabo.sequo.core.auth.CurrentUser
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
 import dev.orestegabo.sequo.core.catalog.CatalogApiClient
 import dev.orestegabo.sequo.core.catalog.CatalogSnapshot
+import dev.orestegabo.sequo.core.catalog.WeeklyMarketRanking
 import dev.orestegabo.sequo.feature.legal.LegalInitialTab
 import dev.orestegabo.sequo.feature.settings.AppLanguage
 import dev.orestegabo.sequo.feature.settings.AppThemePreference
@@ -101,6 +103,8 @@ internal fun SequoShell(
     var searchVisible by remember { mutableStateOf(false) }
     var selectedMarketTypeKey by remember { mutableStateOf("") }
     var browseMode by remember { mutableStateOf(CatalogBrowseMode.All) }
+    var marketPage by remember { mutableStateOf<MarketPage>(MarketPage.Discovery) }
+    var marketRanking by remember { mutableStateOf<WeeklyMarketRanking?>(null) }
     var selectedProductListing by remember { mutableStateOf<SequoProductListing?>(null) }
     var catalogState by remember { mutableStateOf<CatalogUiState>(CatalogUiState.Loading) }
     var notificationUnreadCount by remember { mutableStateOf(defaultNotificationUnreadCount()) }
@@ -195,6 +199,10 @@ internal fun SequoShell(
                         if (selectedMarketTypeKey.isNotBlank() && snapshot.categories.none { it.key == selectedMarketTypeKey }) {
                             selectedMarketTypeKey = ""
                         }
+                        val shopPage = marketPage as? MarketPage.Shop
+                        if (shopPage != null && snapshot.shops.none { it.marketKey == shopPage.shopKey }) {
+                            marketPage = shopPage.directory ?: MarketPage.Discovery
+                        }
                         CatalogUiState.Ready(snapshot)
                     },
                     onFailure = { CatalogUiState.Failed(catalogLoadError) },
@@ -204,6 +212,17 @@ internal fun SequoShell(
 
     LaunchedEffect(Unit) {
         reloadCatalog()
+    }
+
+    LaunchedEffect(currentDestination, catalogState) {
+        if (currentDestination != SequoSection.Markets || catalogState !is CatalogUiState.Ready) return@LaunchedEffect
+        marketRanking = try {
+            catalogClient.weeklyRanking()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
     }
 
     LaunchedEffect(currentDestination, selectedProductListing) {
@@ -221,12 +240,17 @@ internal fun SequoShell(
         }
     }
 
+    val marketPageOpen = currentDestination == SequoSection.Markets && marketPage != MarketPage.Discovery
+    val activeMarketShop = (marketPage as? MarketPage.Shop)?.let { page ->
+        (catalogState as? CatalogUiState.Ready)?.snapshot?.shops?.firstOrNull { it.marketKey == page.shopKey }
+    }
     val backAction = customerBackAction(
         drawerOpen = drawerState.isOpen,
         searchOpen = searchVisible,
         productOpen = selectedProductListing != null,
         hasNotificationOrigin = currentDestination == SequoSection.Notifications && notificationBackDestination != null,
         isHome = currentDestination == SequoSection.Home,
+        marketPageOpen = marketPageOpen,
     )
     fun handleBack() {
         when (backAction) {
@@ -238,6 +262,9 @@ internal fun SequoShell(
                 notificationBackDestination = null
                 selectedProductListing = null
                 searchVisible = false
+            }
+            CustomerBackAction.CloseMarketPage -> {
+                marketPage = (marketPage as? MarketPage.Shop)?.directory ?: MarketPage.Discovery
             }
             CustomerBackAction.Home -> {
                 currentDestination = SequoSection.Home
@@ -254,6 +281,7 @@ internal fun SequoShell(
     fun openCatalog(categoryKey: String = "", mode: CatalogBrowseMode = CatalogBrowseMode.All) {
         selectedMarketTypeKey = categoryKey
         browseMode = mode
+        marketPage = MarketPage.Discovery
         currentDestination = SequoSection.Markets
         notificationBackDestination = null
         searchVisible = false
@@ -296,8 +324,21 @@ internal fun SequoShell(
             topBar = {
                 SequoTopAppBar(
                     currentDestination = currentDestination,
-                    sectionTitle = if (currentDestination == SequoSection.Markets && browseMode != CatalogBrowseMode.All) appText(browseMode.titleResource()) else null,
-                    sectionSubtitle = if (currentDestination == SequoSection.Markets && browseMode != CatalogBrowseMode.All) appText(browseMode.detailResource()) else null,
+                    sectionTitle = if (currentDestination == SequoSection.Markets) {
+                        when {
+                            activeMarketShop != null -> activeMarketShop.name
+                            marketPage is MarketPage.Directory -> marketDirectoryTitle()
+                            browseMode != CatalogBrowseMode.All -> appText(browseMode.titleResource())
+                            else -> null
+                        }
+                    } else null,
+                    sectionSubtitle = if (currentDestination == SequoSection.Markets) {
+                        when {
+                            activeMarketShop != null -> activeMarketShop.area ?: activeMarketShop.kind
+                            browseMode != CatalogBrowseMode.All -> appText(browseMode.detailResource())
+                            else -> null
+                        }
+                    } else null,
                     onMenuClick = { scope.launch { drawerState.open() } },
                     onSearchClick = { searchVisible = !searchVisible },
                     onNotificationsClick = {
@@ -312,7 +353,7 @@ internal fun SequoShell(
                     },
                     notificationUnreadCount = notificationUnreadCount,
                     productListing = selectedProductListing,
-                    showBackButton = notificationBackDestination != null && currentDestination == SequoSection.Notifications,
+                    showBackButton = marketPageOpen || (notificationBackDestination != null && currentDestination == SequoSection.Notifications),
                     onBackClick = ::handleBack,
                     modifier = Modifier.statusBarsPadding(),
                 )
@@ -419,7 +460,14 @@ internal fun SequoShell(
                     onCloseSearch = { searchVisible = false },
                     selectedMarketTypeKey = selectedMarketTypeKey,
                     browseMode = browseMode,
-                    onBrowseCategorySelected = { selectedMarketTypeKey = it },
+                    marketPage = marketPage,
+                    marketRanking = marketRanking,
+                    onMarketPageChanged = { marketPage = it },
+                    onOpenSearch = { searchVisible = true },
+                    onBrowseCategorySelected = {
+                        selectedMarketTypeKey = it
+                        if (it.isBlank()) browseMode = CatalogBrowseMode.All
+                    },
                     onResetBrowse = { openCatalog() },
                     language = language,
                     onLanguageChange = onLanguageChange,
@@ -479,6 +527,10 @@ internal fun SequoContentStage(
     onCloseSearch: () -> Unit,
     selectedMarketTypeKey: String,
     browseMode: CatalogBrowseMode,
+    marketPage: MarketPage,
+    marketRanking: WeeklyMarketRanking?,
+    onMarketPageChanged: (MarketPage) -> Unit,
+    onOpenSearch: () -> Unit,
     onBrowseCategorySelected: (String) -> Unit,
     onResetBrowse: () -> Unit,
     language: AppLanguage,
@@ -513,6 +565,9 @@ internal fun SequoContentStage(
     val homeListState = rememberLazyListState()
     val homeResultsState = rememberLazyListState()
     val homeRailState = rememberScrollState()
+    val marketLandingScroll = rememberScrollState()
+    val marketCategoryScroll = rememberScrollState()
+    val marketScrollStates = rememberSaveableStateHolder()
     val homeBrowse = remember(homeListState, homeResultsState, homeRailState) {
         HomeBrowseState(homeListState, homeResultsState, homeRailState)
     }
@@ -558,6 +613,20 @@ internal fun SequoContentStage(
                 onAddNegotiated = onAddNegotiated,
             )
         }
+    } else if (currentDestination == SequoSection.Markets && catalog != null && marketPage is MarketPage.Directory) {
+        marketScrollStates.SaveableStateProvider("market-directory") {
+            MarketShopDirectory(
+                catalog = catalog,
+                initialArea = marketPage.area,
+                onShopSelected = { onMarketPageChanged(MarketPage.Shop(it.marketKey, marketPage)) },
+                modifier = modifier,
+            )
+        }
+    } else if (currentDestination == SequoSection.Markets && catalog != null && marketPage is MarketPage.Shop) {
+        val shop = catalog.shops.firstOrNull { it.marketKey == marketPage.shopKey }
+        if (shop != null) marketScrollStates.SaveableStateProvider("market-store:${shop.marketKey}") {
+            MarketShopCatalog(shop, onAddProduct, onProductSelected, modifier)
+        }
     } else if (currentDestination == SequoSection.Home && catalog != null && catalog.products.isNotEmpty()) {
         HomeContent(
             catalog = requireNotNull(catalog),
@@ -572,8 +641,10 @@ internal fun SequoContentStage(
             onToggleCategoryPinned = onToggleCategoryPinned,
         )
     } else {
-        key(currentDestination) {
-            SequoScreenColumn(modifier = modifier) {
+        key(currentDestination, selectedMarketTypeKey, browseMode) {
+            val marketLanding = currentDestination == SequoSection.Markets &&
+                selectedMarketTypeKey.isBlank() && browseMode == CatalogBrowseMode.All
+            SequoScreenColumn(modifier = modifier, scrollState = if (marketLanding) marketLandingScroll else rememberScrollState()) {
                 when (currentDestination) {
                     SequoSection.Home -> if (catalog?.products?.isEmpty() == true) {
                         SequoEmptyState(
@@ -586,6 +657,14 @@ internal fun SequoContentStage(
                         catalog = requireNotNull(catalog),
                         selectedTypeKey = selectedMarketTypeKey,
                         browseMode = browseMode,
+                        ranking = marketRanking,
+                        categoryScroll = marketCategoryScroll,
+                        onBrowseShops = { area ->
+                            marketScrollStates.removeState("market-directory")
+                            onMarketPageChanged(MarketPage.Directory(area))
+                        },
+                        onSearch = onOpenSearch,
+                        onShopSelected = { onMarketPageChanged(MarketPage.Shop(it.marketKey, directory = null)) },
                         onCategorySelected = onBrowseCategorySelected,
                         onResetFilters = onResetBrowse,
                         onRefreshCatalog = onReloadCatalog,
@@ -664,11 +743,12 @@ private fun GuestSignInPanel(
 @Composable
 internal fun SequoScreenColumn(
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = modifier
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         content = content,

@@ -53,9 +53,10 @@ internal fun CatalogFilterMenu(
     onExpandedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector = Icons.Filled.FilterList,
+    labels: Map<String, String> = emptyMap(),
 ) {
     val active = selectedCategory != categories.firstOrNull()
-    val selectedLabel = appCatalogText(selectedCategory)
+    val selectedLabel = labels[selectedCategory] ?: appCatalogText(selectedCategory)
     Box(modifier) {
         Surface(
             onClick = { onExpandedChange(!expanded) },
@@ -74,7 +75,7 @@ internal fun CatalogFilterMenu(
                 Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.primary)
                 Text(
-                    text = if (active) appCatalogText(selectedCategory) else title,
+                    text = if (active) selectedLabel else title,
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -91,7 +92,7 @@ internal fun CatalogFilterMenu(
         ) {
             categories.forEach { category ->
                 DropdownMenuItem(
-                    text = { Text(appCatalogText(category)) },
+                    text = { Text(labels[category] ?: appCatalogText(category)) },
                     trailingIcon = {
                         if (category == selectedCategory) Icon(Icons.Filled.Check, contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary)

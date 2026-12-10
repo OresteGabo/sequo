@@ -14,5 +14,10 @@ class CustomerBackActionTest {
     @Test fun productBackClosesDetailRatherThanExiting() { assertEquals(CustomerBackAction.CloseProduct, action(product = true)) }
     @Test fun notificationsReturnToTheirRecordedOrigin() { assertEquals(CustomerBackAction.NotificationOrigin, action(notification = true, home = false)) }
     @Test fun otherTabsReturnHomeWithoutInventingHistory() { assertEquals(CustomerBackAction.Home, action(home = false)) }
+    @Test fun marketPageKeepsBackInsideMarkets() {
+        assertEquals(CustomerBackAction.CloseMarketPage, customerBackAction(false, false, false, false, false, marketPageOpen = true))
+        assertEquals(CustomerBackAction.CloseProduct, customerBackAction(false, false, true, false, false, marketPageOpen = true))
+    }
+
     @Test fun homeLeavesSystemExitBehaviorAvailable() { assertEquals(CustomerBackAction.None, action()) }
 }
