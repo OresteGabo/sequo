@@ -30,7 +30,10 @@ import dev.orestegabo.sequo.core.auth.CurrentUser
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
 import dev.orestegabo.sequo.core.catalog.CatalogApiClient
 import dev.orestegabo.sequo.core.catalog.CatalogSnapshot
+import dev.orestegabo.sequo.core.catalog.HomeShoppingCollection
+import dev.orestegabo.sequo.core.catalog.HomeShoppingNeed
 import dev.orestegabo.sequo.core.catalog.WeeklyMarketRanking
+import dev.orestegabo.sequo.core.catalog.homeShoppingCollections
 import dev.orestegabo.sequo.feature.legal.LegalInitialTab
 import dev.orestegabo.sequo.feature.settings.AppLanguage
 import dev.orestegabo.sequo.feature.settings.AppThemePreference
@@ -102,6 +105,7 @@ internal fun SequoShell(
     var cartFailed by remember(currentUser?.id, isGuest) { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
     var favoritesVisible by remember { mutableStateOf(false) }
+    var shoppingPage by remember { mutableStateOf<ShoppingCollectionPage?>(null) }
     var selectedMarketTypeKey by remember { mutableStateOf("") }
     var browseMode by remember { mutableStateOf(CatalogBrowseMode.All) }
     var marketPage by remember { mutableStateOf<MarketPage>(MarketPage.Discovery) }
@@ -242,18 +246,23 @@ internal fun SequoShell(
         }
     }
 
+    val activeShoppingNeed = shoppingPage?.takeIf { it.origin == currentDestination }?.need
+    val shoppingCollections = remember(catalogState) {
+        (catalogState as? CatalogUiState.Ready)?.snapshot?.homeShoppingCollections().orEmpty()
+    }
     val marketPageOpen = currentDestination == SequoSection.Markets && marketPage != MarketPage.Discovery
     val activeMarketShop = (marketPage as? MarketPage.Shop)?.let { page ->
         (catalogState as? CatalogUiState.Ready)?.snapshot?.shops?.firstOrNull { it.marketKey == page.shopKey }
     }
     val backAction = customerBackAction(
-        drawerOpen = drawerState.isOpen,
+        drawerOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
         searchOpen = searchVisible,
         productOpen = selectedProductListing != null,
         hasNotificationOrigin = currentDestination == SequoSection.Notifications && notificationBackDestination != null,
         isHome = currentDestination == SequoSection.Home,
         marketPageOpen = marketPageOpen,
         favoritesOpen = favoritesVisible,
+        shoppingCollectionOpen = activeShoppingNeed != null,
     )
     fun handleBack() {
         when (backAction) {
@@ -270,6 +279,7 @@ internal fun SequoShell(
             CustomerBackAction.CloseMarketPage -> {
                 marketPage = (marketPage as? MarketPage.Shop)?.directory ?: MarketPage.Discovery
             }
+            CustomerBackAction.CloseShoppingCollection -> { shoppingPage = null }
             CustomerBackAction.Home -> {
                 currentDestination = SequoSection.Home
                 notificationBackDestination = null
@@ -284,6 +294,7 @@ internal fun SequoShell(
 
     fun openCatalog(categoryKey: String = "", mode: CatalogBrowseMode = CatalogBrowseMode.All) {
         favoritesVisible = false
+        shoppingPage = null
         selectedMarketTypeKey = categoryKey
         browseMode = mode
         marketPage = MarketPage.Discovery
@@ -299,6 +310,7 @@ internal fun SequoShell(
         if (destination == SequoSection.Markets) {
             openCatalog()
         } else {
+            shoppingPage = null
             currentDestination = destination
             notificationBackDestination = null
             searchVisible = false
@@ -311,13 +323,19 @@ internal fun SequoShell(
         drawerState = drawerState,
         drawerContent = {
             SequoNavigationDrawer(
+                drawerState = drawerState,
                 catalogState = catalogState,
-                selectedMarketTypeKey = selectedMarketTypeKey.takeIf { currentDestination == SequoSection.Markets }.orEmpty(),
-                selectedBrowseMode = browseMode.takeIf { currentDestination == SequoSection.Markets },
-                onMarketTypeSelected = { typeKey ->
-                    categoryUsage[typeKey] = (categoryUsage[typeKey] ?: 0) + 1
-                    openCatalog(categoryKey = typeKey)
+                shoppingCollections = shoppingCollections,
+                selectedNeed = activeShoppingNeed,
+                onShoppingNeedSelected = { need ->
+                    shoppingPage = ShoppingCollectionPage(need, currentDestination)
+                    favoritesVisible = false
+                    searchVisible = false
+                    selectedProductListing = null
+                    scope.launch { drawerState.close() }
                 },
+                onClose = { scope.launch { drawerState.close() } },
+                selectedBrowseMode = browseMode.takeIf { currentDestination == SequoSection.Markets },
                 onShortcutSelected = { openCatalog(mode = it) },
                 onReloadCatalog = ::reloadCatalog,
                 onOpenHelp = { uriHandler.openUri("https://www.sequoservice.com/aide") },
@@ -330,21 +348,27 @@ internal fun SequoShell(
             topBar = {
                 SequoTopAppBar(
                     currentDestination = currentDestination,
-                    sectionTitle = if (favoritesVisible) savedProductsTitle() else if (currentDestination == SequoSection.Markets) {
-                        when {
+                    sectionTitle = when {
+                        favoritesVisible -> savedProductsTitle()
+                        activeShoppingNeed != null -> appText(Res.string.home_shop_by_need)
+                        currentDestination == SequoSection.Markets -> when {
                             activeMarketShop != null -> activeMarketShop.name
                             marketPage is MarketPage.Directory -> marketDirectoryTitle()
                             browseMode != CatalogBrowseMode.All -> appText(browseMode.titleResource())
                             else -> null
                         }
-                    } else null,
-                    sectionSubtitle = if (favoritesVisible) savedProductsSubtitle() else if (currentDestination == SequoSection.Markets) {
-                        when {
+                        else -> null
+                    },
+                    sectionSubtitle = when {
+                        favoritesVisible -> savedProductsSubtitle()
+                        activeShoppingNeed != null -> appText(activeShoppingNeed.titleResource())
+                        currentDestination == SequoSection.Markets -> when {
                             activeMarketShop != null -> activeMarketShop.area ?: activeMarketShop.kind
                             browseMode != CatalogBrowseMode.All -> appText(browseMode.detailResource())
                             else -> null
                         }
-                    } else null,
+                        else -> null
+                    },
                     onMenuClick = { scope.launch { drawerState.open() } },
                     onSearchClick = { searchVisible = !searchVisible },
                     onFavoritesClick = if (!favoritesVisible && (currentDestination == SequoSection.Home || currentDestination == SequoSection.Markets)) {
@@ -363,7 +387,8 @@ internal fun SequoShell(
                     },
                     notificationUnreadCount = notificationUnreadCount,
                     productListing = selectedProductListing,
-                    showBackButton = favoritesVisible || marketPageOpen || (notificationBackDestination != null && currentDestination == SequoSection.Notifications),
+                    showBackButton = favoritesVisible || marketPageOpen || activeShoppingNeed != null ||
+                        (notificationBackDestination != null && currentDestination == SequoSection.Notifications),
                     onBackClick = ::handleBack,
                     modifier = Modifier.statusBarsPadding(),
                 )
@@ -481,6 +506,8 @@ internal fun SequoShell(
                     },
                     onResetBrowse = { openCatalog() },
                     onOpenMarketCategory = { categoryKey -> openCatalog(categoryKey) },
+                    shoppingNeed = activeShoppingNeed,
+                    shoppingCollections = shoppingCollections,
                     language = language,
                     onLanguageChange = onLanguageChange,
                     themePreference = themePreference,
@@ -547,6 +574,8 @@ internal fun SequoContentStage(
     onBrowseCategorySelected: (String) -> Unit,
     onResetBrowse: () -> Unit,
     onOpenMarketCategory: (String) -> Unit,
+    shoppingNeed: HomeShoppingNeed?,
+    shoppingCollections: List<HomeShoppingCollection>,
     language: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
     themePreference: AppThemePreference,
@@ -581,12 +610,12 @@ internal fun SequoContentStage(
     val homeRailState = rememberScrollState()
     val marketLandingScroll = rememberScrollState()
     val marketCategoryScroll = rememberScrollState()
-    val marketScrollStates = rememberSaveableStateHolder()
+    val browseScrollStates = rememberSaveableStateHolder()
     val homeBrowse = remember(homeListState, homeResultsState, homeRailState) {
         HomeBrowseState(homeListState, homeResultsState, homeRailState)
     }
     val catalog = (catalogState as? CatalogUiState.Ready)?.snapshot
-    val needsCatalog = selectedProductListing != null ||
+    val needsCatalog = selectedProductListing != null || shoppingNeed != null ||
         currentDestination == SequoSection.Home || currentDestination == SequoSection.Markets
     if (searchVisible) {
         SequoScreenColumn(modifier = modifier) {
@@ -635,8 +664,18 @@ internal fun SequoContentStage(
             onBrowse = { onDestinationSelected(SequoSection.Markets) },
             modifier = modifier,
         )
+    } else if (shoppingNeed != null && catalog != null) {
+        browseScrollStates.SaveableStateProvider("shopping-collection:${shoppingNeed.name}") {
+            HomeShoppingCollectionResults(
+                listings = shoppingCollections.firstOrNull { it.need == shoppingNeed }?.listings.orEmpty(),
+                onAddProduct = onAddProduct,
+                onProductSelected = onProductSelected,
+                onBrowse = { onDestinationSelected(SequoSection.Markets) },
+                modifier = modifier,
+            )
+        }
     } else if (currentDestination == SequoSection.Markets && catalog != null && marketPage is MarketPage.Directory) {
-        marketScrollStates.SaveableStateProvider("market-directory") {
+        browseScrollStates.SaveableStateProvider("market-directory") {
             MarketShopDirectory(
                 catalog = catalog,
                 initialArea = marketPage.area,
@@ -646,7 +685,7 @@ internal fun SequoContentStage(
         }
     } else if (currentDestination == SequoSection.Markets && catalog != null && marketPage is MarketPage.Shop) {
         val shop = catalog.shops.firstOrNull { it.marketKey == marketPage.shopKey }
-        if (shop != null) marketScrollStates.SaveableStateProvider("market-store:${shop.marketKey}") {
+        if (shop != null) browseScrollStates.SaveableStateProvider("market-store:${shop.marketKey}") {
             MarketShopCatalog(shop, onAddProduct, onProductSelected, modifier)
         }
     } else if (currentDestination == SequoSection.Home && catalog != null && catalog.products.isNotEmpty()) {
@@ -683,7 +722,7 @@ internal fun SequoContentStage(
                         ranking = marketRanking,
                         categoryScroll = marketCategoryScroll,
                         onBrowseShops = { area ->
-                            marketScrollStates.removeState("market-directory")
+                            browseScrollStates.removeState("market-directory")
                             onMarketPageChanged(MarketPage.Directory(area))
                         },
                         onSearch = onOpenSearch,
@@ -792,87 +831,97 @@ internal fun ProductDetailScreenColumn(
     )
 }
 
+private data class ShoppingCollectionPage(val need: HomeShoppingNeed, val origin: SequoSection)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SequoNavigationDrawer(
+private fun SequoNavigationDrawer(
+    drawerState: DrawerState,
     catalogState: CatalogUiState,
-    selectedMarketTypeKey: String,
+    shoppingCollections: List<HomeShoppingCollection>,
+    selectedNeed: HomeShoppingNeed?,
+    onShoppingNeedSelected: (HomeShoppingNeed) -> Unit,
     selectedBrowseMode: CatalogBrowseMode?,
-    onMarketTypeSelected: (String) -> Unit,
     onShortcutSelected: (CatalogBrowseMode) -> Unit,
     onReloadCatalog: () -> Unit,
     onOpenHelp: () -> Unit,
+    onClose: () -> Unit,
 ) {
     ModalDrawerSheet(
+        drawerState = drawerState,
         drawerContainerColor = MaterialTheme.colorScheme.surface,
         drawerContentColor = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.width(316.dp),
+        modifier = Modifier.width(324.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxHeight().verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        Column(Modifier.fillMaxHeight()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SequoShoppingMark(Modifier.size(40.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(appText(Res.string.drawer_explore), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(appText(Res.string.drawer_intro), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    appText(Res.string.home_shop_by_need),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Filled.Close, contentDescription = appText(Res.string.settings_close))
                 }
             }
             HorizontalDivider()
-            DrawerSectionLabel(appText(Res.string.drawer_shortcuts))
-            listOf(CatalogBrowseMode.Nearby, CatalogBrowseMode.Offers, CatalogBrowseMode.Negotiable).forEach { mode ->
-                NavigationDrawerItem(
-                    label = {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(appText(mode.titleResource()), style = MaterialTheme.typography.titleSmall)
-                            Text(appText(mode.detailResource()), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(
+                modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when (catalogState) {
+                    CatalogUiState.Loading -> Text(appText(Res.string.drawer_catalog_loading), modifier = Modifier.padding(12.dp))
+                    is CatalogUiState.Failed -> {
+                        Text(appText(Res.string.home_catalog_load_error), modifier = Modifier.padding(horizontal = 12.dp),
+                            style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = onReloadCatalog) { Text(appText(Res.string.cart_refresh)) }
+                    }
+                    is CatalogUiState.Ready -> if (shoppingCollections.isEmpty()) {
+                        Text(appText(Res.string.home_need_empty_title), modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        ShoppingCollectionDrawerItems(shoppingCollections, selectedNeed, onShoppingNeedSelected)
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                DrawerSectionLabel(appText(Res.string.drawer_shortcuts))
+                listOf(CatalogBrowseMode.Nearby, CatalogBrowseMode.Offers, CatalogBrowseMode.Negotiable).forEach { mode ->
+                    NavigationDrawerItem(
+                        label = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(appText(mode.titleResource()), style = MaterialTheme.typography.titleSmall)
+                                Text(appText(mode.detailResource()), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        },
+                        selected = selectedBrowseMode == mode,
+                        onClick = { onShortcutSelected(mode) },
+                        icon = { Icon(mode.icon(), contentDescription = null) },
+                        shape = RoundedCornerShape(16.dp),
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                Surface(onClick = onOpenHelp, shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.SupportAgent, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(appText(Res.string.drawer_help), style = MaterialTheme.typography.titleSmall)
+                            Text(appText(Res.string.drawer_help_detail), style = MaterialTheme.typography.bodySmall)
                         }
-                    },
-                    selected = selectedBrowseMode == mode,
-                    onClick = { onShortcutSelected(mode) },
-                    icon = { Icon(mode.icon(), contentDescription = null) },
-                    shape = RoundedCornerShape(16.dp),
-                )
-            }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-            DrawerSectionLabel(appText(Res.string.drawer_shop_categories))
-            when (catalogState) {
-                CatalogUiState.Loading -> Text(appText(Res.string.drawer_catalog_loading), modifier = Modifier.padding(12.dp))
-                is CatalogUiState.Failed -> {
-                    Text(appText(Res.string.home_catalog_load_error), modifier = Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = onReloadCatalog) { Text(appText(Res.string.cart_refresh)) }
-                }
-                is CatalogUiState.Ready -> {
-                    if (catalogState.snapshot.categories.isEmpty()) {
-                        Text(appText(Res.string.browse_catalog_empty), modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
-                    catalogState.snapshot.categories.forEach { type ->
-                        NavigationDrawerItem(
-                            label = { Text(appCatalogText(type.title), maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                            selected = selectedBrowseMode == CatalogBrowseMode.All && selectedMarketTypeKey == type.key,
-                            onClick = { onMarketTypeSelected(type.key) },
-                            icon = { Icon(type.icon, contentDescription = null, tint = type.accent) },
-                            shape = RoundedCornerShape(14.dp),
-                        )
-                    }
-                }
-            }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-            Surface(onClick = onOpenHelp, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.SupportAgent, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(appText(Res.string.drawer_help), style = MaterialTheme.typography.titleSmall)
-                        Text(appText(Res.string.drawer_help_detail), style = MaterialTheme.typography.bodySmall)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
             }
         }

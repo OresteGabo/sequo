@@ -104,7 +104,6 @@
     <string name="drawer_theme_system">Auto</string>
     <string name="drawer_theme_light">Clair</string>
     <string name="drawer_theme_dark">Sombre</string>
-    <string name="drawer_shop_categories">Categories</string>
     <string name="drawer_catalog_loading">Chargement...</string>
     <string name="drawer_now">Actuel</string>
     <string name="drawer_marketplace_tools">Outils</string>
@@ -135,7 +134,14 @@
     <string name="home_less">Moins</string>
     <string name="home_categories">Categories</string>
     <string name="home_popular_picks">Populaires</string>
-    <string name="home_explore_categories">Explorer d’autres rayons</string>
+    <string name="home_shop_by_need">Par besoin</string>
+    <string name="home_need_back_to_school">Rentrée scolaire</string>
+    <string name="home_need_set_up_home">Aménager son logement</string>
+    <string name="home_need_work_from_home">Bureau à domicile</string>
+    <string name="home_need_welcome_baby">Préparer l’arrivée de bébé</string>
+    <string name="home_need_gifts_and_celebrations">Cadeaux et fêtes</string>
+    <string name="home_need_empty_title">Aucun produit dans cette sélection pour le moment</string>
+    <string name="home_need_empty_detail">Parcourez le catalogue pour découvrir d’autres produits des boutiques locales.</string>
     <string name="home_nearby_shops">Proches</string>
     <string name="home_catalog_load_error">Impossible de charger le catalogue Sequo.</string>
     <string name="home_unpin_category">Retirer</string>
@@ -448,7 +454,6 @@
     <string name="auth_local_practice">Essai local · aucun paiement réel</string>
     <string name="orders_hide_detail">Masquer les détails</string>
     <string name="bottom_orders">Suivi</string>
-    <string name="drawer_explore">Explorer Sequo</string>
     <string name="drawer_intro">Choisissez votre façon de faire vos achats.</string>
     <string name="drawer_shortcuts">Raccourcis shopping</string>
     <string name="browse_nearby">Commerces à proximité</string>
@@ -462,7 +467,6 @@
     <string name="browse_empty_title">Aucun produit ne correspond à ces filtres</string>
     <string name="browse_empty_detail">Choisissez une autre catégorie ou réinitialisez les filtres.</string>
     <string name="browse_reset">Réinitialiser les filtres</string>
-    <string name="browse_catalog_empty">Aucune catégorie disponible pour le moment.</string>
     <string name="settings_subtitle">Profil, langue et apparence</string>
     <string name="settings_preferences">Préférences de l’application</string>
     <string name="settings_english">English</string>

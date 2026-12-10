@@ -104,7 +104,6 @@
     <string name="drawer_theme_system">Auto</string>
     <string name="drawer_theme_light">Light</string>
     <string name="drawer_theme_dark">Dark</string>
-    <string name="drawer_shop_categories">Shop categories</string>
     <string name="drawer_catalog_loading">Catalog loading</string>
     <string name="drawer_now">Now</string>
     <string name="drawer_marketplace_tools">Marketplace tools</string>
@@ -135,7 +134,14 @@
     <string name="home_less">Less</string>
     <string name="home_categories">Categories</string>
     <string name="home_popular_picks">Popular picks</string>
-    <string name="home_explore_categories">Explore more categories</string>
+    <string name="home_shop_by_need">Shop by need</string>
+    <string name="home_need_back_to_school">Back to school</string>
+    <string name="home_need_set_up_home">Set up your home</string>
+    <string name="home_need_work_from_home">Work from home</string>
+    <string name="home_need_welcome_baby">Welcome a baby</string>
+    <string name="home_need_gifts_and_celebrations">Gifts &amp; celebrations</string>
+    <string name="home_need_empty_title">No products in this collection right now</string>
+    <string name="home_need_empty_detail">Browse the catalogue to find other products from local shops.</string>
     <string name="home_nearby_shops">Nearby shops</string>
     <string name="home_catalog_load_error">Unable to load Sequo catalog.</string>
     <string name="home_unpin_category">Unpin category</string>
@@ -448,7 +454,6 @@
     <string name="auth_local_practice">Local practice · no real payments</string>
     <string name="orders_hide_detail">Hide details</string>
     <string name="bottom_orders">Orders</string>
-    <string name="drawer_explore">Explore Sequo</string>
     <string name="drawer_intro">Find a different way to shop.</string>
     <string name="drawer_shortcuts">Shopping shortcuts</string>
     <string name="browse_nearby">Nearby shops</string>
@@ -462,7 +467,6 @@
     <string name="browse_empty_title">No products match these filters</string>
     <string name="browse_empty_detail">Try another category or reset your filters.</string>
     <string name="browse_reset">Reset filters</string>
-    <string name="browse_catalog_empty">No categories available yet.</string>
     <string name="settings_subtitle">Profile, language and appearance</string>
     <string name="settings_preferences">App preferences</string>
     <string name="settings_english">English</string>

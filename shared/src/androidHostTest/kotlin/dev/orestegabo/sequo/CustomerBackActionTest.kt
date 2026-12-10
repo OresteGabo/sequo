@@ -19,5 +19,16 @@ class CustomerBackActionTest {
         assertEquals(CustomerBackAction.CloseProduct, customerBackAction(false, false, true, false, false, marketPageOpen = true))
     }
 
+    @Test fun shoppingCollectionClosesBeforeItsOrigin() {
+        assertEquals(
+            CustomerBackAction.CloseShoppingCollection,
+            customerBackAction(false, false, false, false, false, marketPageOpen = true, shoppingCollectionOpen = true),
+        )
+        assertEquals(
+            CustomerBackAction.CloseProduct,
+            customerBackAction(false, false, true, false, true, shoppingCollectionOpen = true),
+        )
+    }
+
     @Test fun homeLeavesSystemExitBehaviorAvailable() { assertEquals(CustomerBackAction.None, action()) }
 }

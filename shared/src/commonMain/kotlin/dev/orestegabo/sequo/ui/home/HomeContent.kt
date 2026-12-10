@@ -35,7 +35,6 @@ import dev.orestegabo.sequo.core.catalog.CategoryBrowseSort
 import dev.orestegabo.sequo.core.catalog.categoryBrowseChoices
 import dev.orestegabo.sequo.core.catalog.categoryListings
 import dev.orestegabo.sequo.core.catalog.filterCategoryListings
-import dev.orestegabo.sequo.core.catalog.homeCategoryPreviews
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.feature.settings.appCatalogText
 import dev.orestegabo.sequo.feature.settings.appText
@@ -107,11 +106,6 @@ internal fun HomeContent(
         }
         val featuredProducts = remember(catalog, expandedCategory, selectedTypeKey, columns) {
             if (expandedCategory == null) catalog.featuredProductsFor(selectedTypeKey).take(columns) else emptyList()
-        }
-        val categoryPreviews = remember(catalog, expandedCategory, orderedTypes, selectedTypeKey, columns) {
-            if (expandedCategory == null) {
-                catalog.homeCategoryPreviews(orderedTypes, excludingCategoryKey = selectedTypeKey, limit = columns * 2)
-            } else emptyList()
         }
 
         val categoryControls: @Composable () -> Unit = {
@@ -217,14 +211,6 @@ internal fun HomeContent(
                             onProductSelected = onProductSelected,
                         )
                     }
-                }
-                if (categoryPreviews.isNotEmpty()) item(key = "category-discovery") {
-                    HomeCategoryDiscovery(
-                        previews = categoryPreviews,
-                        columns = columns,
-                        onCategorySelected = onOpenMarketCategory,
-                        modifier = Modifier.padding(horizontal = SequoDesign.ScreenGutter),
-                    )
                 }
                 if (selectedShops.isNotEmpty()) item(key = "nearby-shops") {
                     Column(
