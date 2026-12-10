@@ -184,6 +184,7 @@ internal fun ShopStatusDot() {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProductLine(
     product: SequoProduct,
@@ -191,30 +192,34 @@ internal fun ProductLine(
     onNegotiateClick: () -> Unit = {},
     onProductClick: () -> Unit = {},
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .35f))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val imageSize = (maxWidth * .4f).coerceIn(104.dp, 140.dp)
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            val imageSize = (maxWidth * .38f).coerceAtMost(140.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 ProductImage(product, onClick = onProductClick, modifier = Modifier.size(imageSize))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(product.name, modifier = Modifier.clickable(onClick = onProductClick),
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(product.optionHint.takeIf { it.isNotBlank() } ?: appCatalogText(productSubcategory(product)),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NegotiablePrice(product, onNegotiateClick = onNegotiateClick)
+                        ProductDiscountBadge(product)
+                        SequoTinyButton(
+                            appText(Res.string.home_add),
+                            if (product.customizations.isEmpty()) ({ onAddProduct(product.id) }) else onProductClick,
+                        )
+                    }
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                NegotiablePrice(product, onNegotiateClick = onNegotiateClick)
-                ProductDiscountBadge(product)
-            }
-            SequoTinyButton(appText(Res.string.home_add),
-                if (product.customizations.isEmpty()) ({ onAddProduct(product.id) }) else onProductClick)
         }
     }
 }
@@ -324,6 +329,7 @@ internal fun NegotiablePrice(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
+    val maxLines = if (compact) 1 else Int.MAX_VALUE
     if (product.isNegotiable) {
         Surface(
             onClick = onNegotiateClick,
@@ -348,7 +354,7 @@ internal fun NegotiablePrice(
                     style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = maxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -360,7 +366,7 @@ internal fun NegotiablePrice(
             style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelLarge,
             color = if (compact) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.64f) else MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
     }

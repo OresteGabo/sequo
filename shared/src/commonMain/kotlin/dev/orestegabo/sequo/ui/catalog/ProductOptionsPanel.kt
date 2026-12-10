@@ -1,12 +1,16 @@
 package dev.orestegabo.sequo.ui.catalog
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.catalog.ProductOptionsClient
@@ -67,6 +71,12 @@ internal fun ProductOptionsPanel(
                 selected = selected + (group.id to next)
                 quote = null; confirmedPrice = null; failed = false
             }
+            val unavailable = appText(Res.string.product_option_unavailable)
+            fun optionDetail(option: ProductOption): String? = when {
+                !option.active -> unavailable
+                option.priceDeltaCfa > 0 -> "+${formatCfa(option.priceDeltaCfa)}"
+                else -> null
+            }
             if (group.type in setOf("SIZE", "COLOR", "MEASURE")) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     group.options.forEach { option ->
@@ -77,6 +87,45 @@ internal fun ProductOptionsPanel(
                 }
                 if (group.type == "MEASURE") Text(appText(Res.string.selling_portion_hint),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (group.type == "PREPARATION" && max == 1) {
+                val colors = MaterialTheme.colorScheme
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    group.options.forEach { option ->
+                        val checked = option.id in choices
+                        Surface(
+                            selected = checked,
+                            onClick = { select(option) },
+                            enabled = !busy && option.active,
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { role = Role.RadioButton },
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (checked) colors.secondaryContainer else colors.surface,
+                            contentColor = when {
+                                !option.active || busy -> colors.onSurface.copy(alpha = 0.6f)
+                                checked -> colors.onSecondaryContainer
+                                else -> colors.onSurface
+                            },
+                            border = BorderStroke(
+                                if (checked) 2.dp else 1.dp,
+                                if (checked) colors.primary else colors.outlineVariant,
+                            ),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(option.name, style = MaterialTheme.typography.bodyMedium)
+                                optionDetail(option)?.let { detail ->
+                                    Text(detail, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
             } else group.options.forEach { option ->
                 val checked = option.id in choices
                 val enabled = !busy && option.active && max > 0 && (checked || max == 1 || choices.size < max)
@@ -87,13 +136,10 @@ internal fun ProductOptionsPanel(
                     if (max == 1) RadioButton(selected = checked, enabled = enabled, onClick = null)
                     else Checkbox(checked = checked, enabled = enabled, onCheckedChange = null)
                     Text(option.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    val suffix = when {
-                        !option.active -> appText(Res.string.product_option_unavailable)
-                        option.priceDeltaCfa > 0 -> "+${formatCfa(option.priceDeltaCfa)}"
-                        else -> ""
+                    optionDetail(option)?.let { detail ->
+                        Text(detail, style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (suffix.isNotBlank()) Text(suffix, style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

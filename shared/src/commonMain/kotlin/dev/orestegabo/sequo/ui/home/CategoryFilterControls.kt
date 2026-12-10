@@ -2,7 +2,10 @@ package dev.orestegabo.sequo.ui.home
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -126,7 +130,7 @@ internal fun CategoryFilterControls(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun CategoryFilterSheet(
     choices: CategoryBrowseChoices,
@@ -163,37 +167,70 @@ private fun CategoryFilterSheet(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChoice(appText(Res.string.browse_product_type), draft.productType,
-                    choices.productTypes.map { it to appCatalogText(it) }) { draft = draft.copy(productType = it) }
-                FilterChoice(appText(Res.string.category_filter_shop), draft.shopId,
-                    choices.shops.map { it.id to it.name }) { draft = draft.copy(shopId = it) }
-                FilterChoice(appText(Res.string.browse_shop_area), draft.area,
-                    choices.areas.map { it to it }) { draft = draft.copy(area = it) }
-                FilterChoice(appText(Res.string.category_filter_size), draft.size,
-                    choices.sizes.map { it to appCatalogText(it) }) { draft = draft.copy(size = it) }
-                FilterChoice(appText(Res.string.category_filter_color), draft.color,
-                    choices.colors.map { it to appCatalogText(it) }) { draft = draft.copy(color = it) }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                    val columns = if (maxWidth >= 320.dp * fontScale) 2 else 1
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            maxItemsInEachRow = columns,
+                        ) {
+                            val field = Modifier.weight(1f)
+                            FilterChoice(
+                                appText(Res.string.browse_product_type), draft.productType,
+                                choices.productTypes.map { it to appCatalogText(it) }, field,
+                            ) { draft = draft.copy(productType = it) }
+                            FilterChoice(
+                                appText(Res.string.category_filter_shop), draft.shopId,
+                                choices.shops.map { it.id to it.name }, field,
+                            ) { draft = draft.copy(shopId = it) }
+                            FilterChoice(
+                                appText(Res.string.browse_shop_area), draft.area,
+                                choices.areas.map { it to it }, field,
+                            ) { draft = draft.copy(area = it) }
+                            FilterChoice(
+                                appText(Res.string.category_filter_size), draft.size,
+                                choices.sizes.map { it to appCatalogText(it) }, field,
+                            ) { draft = draft.copy(size = it) }
+                            FilterChoice(
+                                appText(Res.string.category_filter_color), draft.color,
+                                choices.colors.map { it to appCatalogText(it) }, field,
+                            ) { draft = draft.copy(color = it) }
+                        }
 
-                Text(appText(Res.string.category_filter_price), style = MaterialTheme.typography.titleSmall)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = minimum,
-                        onValueChange = { minimum = it },
-                        modifier = Modifier.weight(1f),
-                        label = { Text(appText(Res.string.category_filter_min_price)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        isError = invalidMin || invalidRange,
-                    )
-                    OutlinedTextField(
-                        value = maximum,
-                        onValueChange = { maximum = it },
-                        modifier = Modifier.weight(1f),
-                        label = { Text(appText(Res.string.category_filter_max_price)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        isError = invalidMax || invalidRange,
-                    )
+                        Text(appText(Res.string.category_filter_price), style = MaterialTheme.typography.titleSmall)
+                        val priceFields: @Composable (Modifier) -> Unit = { fieldModifier ->
+                            OutlinedTextField(
+                                value = minimum,
+                                onValueChange = { minimum = it },
+                                modifier = fieldModifier,
+                                label = { Text(appText(Res.string.category_filter_min_price)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                isError = invalidMin || invalidRange,
+                            )
+                            OutlinedTextField(
+                                value = maximum,
+                                onValueChange = { maximum = it },
+                                modifier = fieldModifier,
+                                label = { Text(appText(Res.string.category_filter_max_price)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                isError = invalidMax || invalidRange,
+                            )
+                        }
+                        if (columns == 2) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                priceFields(Modifier.weight(1f))
+                            }
+                        } else {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                priceFields(Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
                 }
                 if (invalidMin || invalidMax || invalidRange) {
                     Text(
@@ -204,15 +241,17 @@ private fun CategoryFilterSheet(
                     )
                 }
 
-                FilterToggle(appText(Res.string.category_filter_discounted), draft.onlyDiscounted) {
-                    draft = draft.copy(onlyDiscounted = it)
-                }
-                FilterToggle(appText(Res.string.category_filter_negotiable), draft.onlyNegotiable) {
-                    draft = draft.copy(onlyNegotiable = it)
-                }
-                if (choices.canFilterOpenShops || draft.onlyOpenShops) {
-                    FilterToggle(appText(Res.string.category_filter_open), draft.onlyOpenShops) {
-                        draft = draft.copy(onlyOpenShops = it)
+                Column(Modifier.fillMaxWidth()) {
+                    FilterToggle(appText(Res.string.category_filter_discounted), draft.onlyDiscounted) {
+                        draft = draft.copy(onlyDiscounted = it)
+                    }
+                    FilterToggle(appText(Res.string.category_filter_negotiable), draft.onlyNegotiable) {
+                        draft = draft.copy(onlyNegotiable = it)
+                    }
+                    if (choices.canFilterOpenShops || draft.onlyOpenShops) {
+                        FilterToggle(appText(Res.string.category_filter_open), draft.onlyOpenShops) {
+                            draft = draft.copy(onlyOpenShops = it)
+                        }
                     }
                 }
             }
@@ -249,6 +288,7 @@ private fun FilterChoice(
     label: String,
     selection: String?,
     choices: List<Pair<String, String>>,
+    modifier: Modifier,
     onSelected: (String?) -> Unit,
 ) {
     if (choices.isEmpty() && selection == null) return
@@ -256,17 +296,17 @@ private fun FilterChoice(
     val allLabel = appText(Res.string.category_filter_any)
     val selectedLabel = choices.firstOrNull { it.first == selection }?.second ?: allLabel
 
-    Box(Modifier.fillMaxWidth()) {
+    Box(modifier.fillMaxWidth()) {
         OutlinedButton(
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
         ) {
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(selectedLabel, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(selectedLabel, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(20.dp))
         }
         DropdownMenu(
             expanded = expanded,
