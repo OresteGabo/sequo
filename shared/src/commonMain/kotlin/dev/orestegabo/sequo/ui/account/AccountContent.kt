@@ -10,8 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -21,6 +20,7 @@ import dev.orestegabo.sequo.core.catalog.CustomerBenefits
 import dev.orestegabo.sequo.core.catalog.CustomerReferralClaim
 import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
 import dev.orestegabo.sequo.core.network.NetworkConfig
+import dev.orestegabo.sequo.core.platform.plainTextClipEntry
 import dev.orestegabo.sequo.feature.settings.*
 import dev.orestegabo.sequo.feature.legal.LegalInitialTab
 import dev.orestegabo.sequo.logic.*
@@ -189,7 +189,7 @@ private fun LoyaltyAndReferralCard(
     var submitted by remember { mutableStateOf(false) }
     var claimFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
 
     LaunchedEffect(refresh) {
         loadFailed = false
@@ -214,7 +214,12 @@ private fun LoyaltyAndReferralCard(
             code?.let { referralCode ->
                 HorizontalDivider()
                 ProfileField(appText(Res.string.benefits_referral_code), referralCode)
-                TextButton(onClick = { clipboard.setText(AnnotatedString(referralCode)); copied = true }) {
+                TextButton(onClick = {
+                    scope.launch {
+                        clipboard.setClipEntry(plainTextClipEntry(referralCode))
+                        copied = true
+                    }
+                }) {
                     Text(appText(if (copied) Res.string.benefits_code_copied else Res.string.benefits_copy_code))
                 }
                 if (submitted) {
