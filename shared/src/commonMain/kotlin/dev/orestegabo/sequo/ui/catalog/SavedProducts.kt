@@ -79,6 +79,7 @@ internal fun SavedProductsContent(
                 onAddProduct = onAddProduct,
                 onNegotiateClick = { onProductSelected(listing) },
                 onProductClick = { onProductSelected(listing) },
+                uniformHeight = true,
             )
         }
     }

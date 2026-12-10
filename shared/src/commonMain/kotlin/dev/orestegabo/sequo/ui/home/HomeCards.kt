@@ -264,6 +264,7 @@ internal fun FlashProductCard(
     onNegotiateClick: () -> Unit = {},
     onProductClick: () -> Unit = {},
     modifier: Modifier = Modifier,
+    uniformHeight: Boolean = false,
 ) {
     val hasOptions = product.customizations.isNotEmpty()
     val favorites = LocalProductFavorites.current
@@ -290,9 +291,10 @@ internal fun FlashProductCard(
             ),
         ) {
             val photoHeight = maxWidth * 0.92f
+            val photoFrame = if (uniformHeight) Modifier.height(photoHeight) else Modifier.heightIn(min = photoHeight)
             val stackFooter = maxWidth < (138 * fontScale).dp
             Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().heightIn(min = photoHeight)) {
+                Box(Modifier.fillMaxWidth().then(photoFrame)) {
                     CatalogProductImage(product, Modifier.matchParentSize(), ContentScale.Crop, contentDescription = null)
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, end = 4.dp),
@@ -345,6 +347,7 @@ internal fun FlashProductCard(
                     shop = shop,
                     product = product,
                     stackFooter = stackFooter,
+                    uniformHeight = uniformHeight,
                     addLabel = addLabel,
                     onAddClick = { if (hasOptions) onProductClick() else onAddProduct(product.id) },
                     onNegotiateClick = onNegotiateClick,
@@ -364,11 +367,13 @@ private fun ListingProductFooter(
     shop: SequoShop,
     product: SequoProduct,
     stackFooter: Boolean,
+    uniformHeight: Boolean,
     addLabel: String,
     onAddClick: () -> Unit,
     onNegotiateClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val titleLines = if (uniformHeight) 2 else 1
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(start = 11.dp, top = 9.dp, end = 4.dp, bottom = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.End),
@@ -382,7 +387,8 @@ private fun ListingProductFooter(
                 product.name,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                minLines = titleLines,
+                maxLines = titleLines,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -392,7 +398,7 @@ private fun ListingProductFooter(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            ListingPriceChip(product, onNegotiateClick)
+            ListingPriceChip(product, onNegotiateClick, uniformHeight)
         }
         IconButton(onClick = onAddClick, modifier = Modifier.size(48.dp).align(Alignment.Bottom)) {
             Box(
@@ -438,17 +444,23 @@ private fun ListingShopRating(shop: SequoShop, french: Boolean) {
 }
 
 @Composable
-private fun ListingPriceChip(product: SequoProduct, onNegotiateClick: () -> Unit) {
+private fun ListingPriceChip(product: SequoProduct, onNegotiateClick: () -> Unit, uniformHeight: Boolean) {
     val price = if (product.hasKnownPrice) formatProductPrice(product) else appText(Res.string.home_price_unavailable)
+    val priceStyle = MaterialTheme.typography.labelLarge
+    val minimumHeight = when {
+        uniformHeight -> with(LocalDensity.current) { priceStyle.lineHeight.toDp() * 2 }.coerceAtLeast(48.dp)
+        product.isNegotiable -> 48.dp
+        else -> 0.dp
+    }
     val interaction = if (product.isNegotiable) {
-        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable(
+        Modifier.clip(RoundedCornerShape(10.dp)).clickable(
             onClickLabel = appText(Res.string.home_make_offer) + " " + product.name,
             role = Role.Button,
             onClick = onNegotiateClick,
         )
     } else Modifier
     Row(
-        modifier = interaction,
+        modifier = Modifier.heightIn(min = minimumHeight).then(interaction),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -460,7 +472,14 @@ private fun ListingPriceChip(product: SequoProduct, onNegotiateClick: () -> Unit
                 tint = MaterialTheme.colorScheme.primary,
             )
         }
-        Text(price, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        Text(
+            text = price,
+            color = MaterialTheme.colorScheme.primary,
+            style = priceStyle,
+            fontWeight = FontWeight.Bold,
+            maxLines = if (uniformHeight) 2 else Int.MAX_VALUE,
+            overflow = if (uniformHeight) TextOverflow.Ellipsis else TextOverflow.Clip,
+        )
     }
 }
 
