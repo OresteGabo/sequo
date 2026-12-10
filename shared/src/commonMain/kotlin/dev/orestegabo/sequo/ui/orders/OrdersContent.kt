@@ -17,7 +17,6 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.tooling.preview.Preview
@@ -46,7 +45,6 @@ import dev.orestegabo.sequo.ui.home.*
 import dev.orestegabo.sequo.ui.markets.*
 import dev.orestegabo.sequo.ui.orders.*
 import kotlin.math.roundToInt
-import org.jetbrains.compose.resources.painterResource
 import sequo.shared.generated.resources.*
 
 @Composable
@@ -293,7 +291,6 @@ private fun OrderListHeader(title: String, action: String) {
 @Composable
 private fun ActiveOrderCard(order: SequoOrder, onClick: () -> Unit) {
     val accent = orderStateColor(order.state)
-    val previewProduct = remember(order.id) { order.previewProduct() }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -304,9 +301,8 @@ private fun ActiveOrderCard(order: SequoOrder, onClick: () -> Unit) {
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OrderPreviewImage(
-                    product = previewProduct,
-                    fallbackIcon = order.orderTileIcon,
+                OrderPreviewIcon(
+                    icon = order.orderTileIcon,
                     accent = accent,
                     modifier = Modifier.size(width = 76.dp, height = 86.dp),
                 )
@@ -470,9 +466,8 @@ private fun OrderContextLine(order: SequoOrder, accent: Color) {
 }
 
 @Composable
-private fun OrderPreviewImage(
-    product: SequoProduct?,
-    fallbackIcon: ImageVector,
+private fun OrderPreviewIcon(
+    icon: ImageVector,
     accent: Color,
     modifier: Modifier = Modifier,
 ) {
@@ -482,40 +477,8 @@ private fun OrderPreviewImage(
         color = accent.copy(alpha = 0.10f),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.14f)),
     ) {
-        Box(Modifier.fillMaxSize()) {
-            if (product != null) {
-                Image(
-                    painter = painterResource(productImageResource(product)),
-                    contentDescription = product.name,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.18f),
-                            ),
-                        ),
-                )
-                if (product.isCameraVerified) {
-                    PhotoAuthenticityBadge(
-                        product = product,
-                        compact = true,
-                        onDark = true,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp),
-                    )
-                }
-            } else {
-                Icon(
-                    imageVector = fallbackIcon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.align(Alignment.Center).size(30.dp),
-                )
-            }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(30.dp))
         }
     }
 }
@@ -542,17 +505,6 @@ private fun OrderStatusLabel(state: SequoOrderState) {
             overflow = TextOverflow.Ellipsis,
         )
     }
-}
-
-private fun SequoOrder.previewProduct(): SequoProduct? {
-    val mainItemName = items.firstOrNull()?.name ?: return null
-    return SequoProduct(
-        name = mainItemName,
-        detail = sellers.firstOrNull().orEmpty(),
-        priceCfa = amountCfa,
-        label = "Order",
-        optionHint = note,
-    )
 }
 
 private fun SequoOrder.cardTitle(): String {

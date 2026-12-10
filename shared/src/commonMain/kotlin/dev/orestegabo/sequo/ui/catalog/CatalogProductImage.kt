@@ -1,15 +1,30 @@
 package dev.orestegabo.sequo.ui.catalog
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
 import dev.orestegabo.sequo.core.catalog.catalogPhotoRequestUrl
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
+import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.model.SequoProduct
 import io.ktor.client.request.accept
 import io.ktor.client.request.prepareGet
@@ -19,7 +34,8 @@ import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.readByteArray
 import org.jetbrains.compose.resources.decodeToImageBitmap
-import org.jetbrains.compose.resources.painterResource
+import sequo.shared.generated.resources.Res
+import sequo.shared.generated.resources.photo_gallery_unavailable
 
 private const val MaxImageBytes = 8 * 1024 * 1024
 private val catalogImages by lazy { createSequoHttpClient() }
@@ -33,19 +49,51 @@ internal fun CatalogProductImage(
     contentScale: ContentScale,
     contentDescription: String? = product.name,
 ) {
-    val bitmap = rememberCatalogPhoto(product.id, product.imageUrl).bitmap
-    if (bitmap != null) {
-        Image(bitmap, contentDescription, modifier, contentScale = contentScale)
-    } else {
-        Image(painterResource(productImageResource(product)), contentDescription, modifier, contentScale = contentScale)
+    val source = remember(product.id, product.imageUrl, product.imageUrls) {
+        product.catalogPhotoSources().firstOrNull()
+    }
+    ProductPhotoPreview(
+        photo = rememberCatalogPhoto(product.id, source),
+        modifier = modifier,
+        contentScale = contentScale,
+        description = contentDescription,
+        compact = true,
+    )
+}
+
+@Composable
+internal fun ProductPhotoPreview(
+    photo: CatalogPhotoState,
+    modifier: Modifier,
+    contentScale: ContentScale,
+    description: String?,
+    compact: Boolean = false,
+) {
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            photo.bitmap != null ->
+                Image(photo.bitmap, description, Modifier.fillMaxSize(), contentScale = contentScale)
+            compact ->
+                Icon(
+                    Icons.Outlined.Image,
+                    description,
+                    Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                )
+            photo.loading -> CircularProgressIndicator(Modifier.size(28.dp))
+            else -> Text(appText(Res.string.photo_gallery_unavailable), Modifier.padding(12.dp))
+        }
     }
 }
 
 @Composable
 internal fun rememberCatalogPhoto(productId: String, source: String?): CatalogPhotoState {
     val url = catalogPhotoRequestUrl(productId, source)
-    val photo = remember(url) { mutableStateOf(CatalogPhotoState(loading = url != null)) }
-    LaunchedEffect(url) {
+    val photo = remember(productId, url) { mutableStateOf(CatalogPhotoState(loading = url != null)) }
+    LaunchedEffect(productId, url) {
         if (url != null) photo.value = CatalogPhotoState(fetchCatalogPhoto(url))
     }
     return photo.value

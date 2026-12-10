@@ -2,7 +2,6 @@ package dev.orestegabo.sequo.ui.catalog
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,13 +20,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ImageNotSupported
 import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,7 +46,6 @@ import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.model.SequoProduct
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.painterResource
 import sequo.shared.generated.resources.*
 
 @Composable
@@ -101,7 +96,7 @@ private fun ProductGallery(product: SequoProduct, sources: List<String>) {
                     onLongClick = { zoomedPage = index },
                 ),
             ) {
-                ProductPhotoPreview(product, source, photo, Modifier.fillMaxSize(), ContentScale.Crop)
+                ProductPhotoPreview(photo, Modifier.fillMaxSize(), ContentScale.Crop, product.name)
                 if (source != null && source == product.imageUrl?.trim() && photo.bitmap != null) {
                     PhotoAuthenticityBadge(
                         product, onDark = true, modifier = Modifier.align(Alignment.TopStart).padding(14.dp),
@@ -139,8 +134,8 @@ private fun ProductGallery(product: SequoProduct, sources: List<String>) {
                         ),
                     ) {
                         ProductPhotoPreview(
-                            product, source, photoAt(source), Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(7.dp)),
-                            ContentScale.Crop, thumbnail = true, description = null,
+                            photoAt(source), Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(7.dp)),
+                            ContentScale.Crop, description = null, compact = true,
                         )
                     }
                 }
@@ -156,30 +151,5 @@ private fun ProductGallery(product: SequoProduct, sources: List<String>) {
             loadedPhoto = photoAt(source),
             photoNumber = (index + 1).takeIf { pages.size > 1 },
         )
-    }
-}
-
-@Composable
-internal fun ProductPhotoPreview(
-    product: SequoProduct,
-    source: String?,
-    photo: CatalogPhotoState,
-    modifier: Modifier,
-    contentScale: ContentScale,
-    thumbnail: Boolean = false,
-    description: String? = product.name,
-) {
-    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-        Box(contentAlignment = Alignment.Center) {
-            when {
-                photo.bitmap != null ->
-                    Image(photo.bitmap, description, Modifier.fillMaxSize(), contentScale = contentScale)
-                source == null ->
-                    Image(painterResource(productImageResource(product)), description, Modifier.fillMaxSize(), contentScale = contentScale)
-                photo.loading -> CircularProgressIndicator(Modifier.size(if (thumbnail) 16.dp else 28.dp))
-                thumbnail -> Icon(Icons.Filled.ImageNotSupported, description, Modifier.size(18.dp))
-                else -> Text(appText(Res.string.photo_gallery_unavailable), Modifier.padding(12.dp))
-            }
-        }
     }
 }
