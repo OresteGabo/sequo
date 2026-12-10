@@ -214,45 +214,43 @@ internal fun HomeSignalPill(icon: ImageVector, label: String, color: Color, modi
 }
 
 @Composable
-internal fun FlashSaleSection(
+internal fun HomePopularPicks(
     title: String,
-    badge: String?,
+    subtitle: String,
     products: List<Pair<SequoShop, SequoProduct>>,
+    columns: Int,
     onAddProduct: (String) -> Unit,
     onSeeAll: () -> Unit,
-    onNegotiateClick: (SequoProduct) -> Unit = {},
-    onProductSelected: (SequoShop, SequoProduct) -> Unit = { _, _ -> },
+    onProductSelected: (SequoProductListing) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                if (!badge.isNullOrBlank()) Text(appCatalogText(badge), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             TextButton(onClick = onSeeAll) { Text(appText(Res.string.home_see_all)) }
         }
 
-        // Product Grid Rows
-        products.chunked(2).forEach { rowProducts ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                rowProducts.forEach { (shop, product) ->
-                    FlashProductCard(
-                        shop = shop,
-                        product = product,
-                        onAddProduct = onAddProduct,
-                        onNegotiateClick = { onNegotiateClick(product) },
-                        onProductClick = { onProductSelected(shop, product) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (rowProducts.size == 1) {
-                    Spacer(Modifier.weight(1f))
-                }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            products.forEach { (shop, product) ->
+                val listing = SequoProductListing(shop, product)
+                FlashProductCard(
+                    shop = shop,
+                    product = product,
+                    onAddProduct = onAddProduct,
+                    onNegotiateClick = { onProductSelected(listing) },
+                    onProductClick = { onProductSelected(listing) },
+                    modifier = Modifier.weight(1f),
+                )
             }
+            repeat(columns - products.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }

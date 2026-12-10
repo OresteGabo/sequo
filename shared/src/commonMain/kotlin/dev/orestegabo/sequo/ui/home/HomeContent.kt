@@ -35,6 +35,7 @@ import dev.orestegabo.sequo.core.catalog.CategoryBrowseSort
 import dev.orestegabo.sequo.core.catalog.categoryBrowseChoices
 import dev.orestegabo.sequo.core.catalog.categoryListings
 import dev.orestegabo.sequo.core.catalog.filterCategoryListings
+import dev.orestegabo.sequo.core.catalog.homeCategoryPreviews
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.feature.settings.appCatalogText
 import dev.orestegabo.sequo.feature.settings.appText
@@ -65,6 +66,7 @@ internal fun HomeContent(
     catalog: CatalogSnapshot,
     browse: HomeBrowseState,
     onDestinationSelected: (SequoSection) -> Unit,
+    onOpenMarketCategory: (String) -> Unit,
     onAddProduct: (String) -> Unit,
     onProductSelected: (SequoProductListing) -> Unit,
     categoryUsage: Map<String, Int>,
@@ -100,8 +102,17 @@ internal fun HomeContent(
             filterCategoryListings(listings, browse.filters, browse.sort)
         }
         val rows = remember(filtered, columns) { filtered.chunked(columns) }
-        val selectedShops = if (expandedCategory == null) catalog.shopsForCategory(selectedTypeKey) else emptyList()
-        val featuredProducts = if (expandedCategory == null) catalog.featuredProductsFor(selectedTypeKey) else emptyList()
+        val selectedShops = remember(catalog, selectedTypeKey, expandedCategory) {
+            if (expandedCategory == null) catalog.shopsForCategory(selectedTypeKey) else emptyList()
+        }
+        val featuredProducts = remember(catalog, expandedCategory, selectedTypeKey, columns) {
+            if (expandedCategory == null) catalog.featuredProductsFor(selectedTypeKey).take(columns) else emptyList()
+        }
+        val categoryPreviews = remember(catalog, expandedCategory, orderedTypes, selectedTypeKey, columns) {
+            if (expandedCategory == null) {
+                catalog.homeCategoryPreviews(orderedTypes, excludingCategoryKey = selectedTypeKey, limit = columns * 2)
+            } else emptyList()
+        }
 
         val categoryControls: @Composable () -> Unit = {
             Surface(color = MaterialTheme.colorScheme.background) {
@@ -196,16 +207,24 @@ internal fun HomeContent(
                                 onAction = { onDestinationSelected(SequoSection.Markets) },
                                 compact = true,
                             )
-                        } else FlashSaleSection(
+                        } else HomePopularPicks(
                             title = appText(Res.string.home_popular_picks),
-                            badge = appCatalogText(selectedType.supportLabel),
+                            subtitle = appCatalogText(selectedType.supportLabel),
                             products = featuredProducts,
+                            columns = columns,
                             onAddProduct = onAddProduct,
-                            onSeeAll = { onDestinationSelected(SequoSection.Markets) },
-                            onProductSelected = { shop, product -> onProductSelected(SequoProductListing(shop, product)) },
-                            onNegotiateClick = { product -> featuredProducts.firstOrNull { it.second.id == product.id }?.let { onProductSelected(SequoProductListing(it.first, product)) } },
+                            onSeeAll = { onOpenMarketCategory(selectedTypeKey) },
+                            onProductSelected = onProductSelected,
                         )
                     }
+                }
+                if (categoryPreviews.isNotEmpty()) item(key = "category-discovery") {
+                    HomeCategoryDiscovery(
+                        previews = categoryPreviews,
+                        columns = columns,
+                        onCategorySelected = onOpenMarketCategory,
+                        modifier = Modifier.padding(horizontal = SequoDesign.ScreenGutter),
+                    )
                 }
                 if (selectedShops.isNotEmpty()) item(key = "nearby-shops") {
                     Column(

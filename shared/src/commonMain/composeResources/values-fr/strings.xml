@@ -135,6 +135,7 @@
     <string name="home_less">Moins</string>
     <string name="home_categories">Categories</string>
     <string name="home_popular_picks">Populaires</string>
+    <string name="home_explore_categories">Explorer d’autres rayons</string>
     <string name="home_nearby_shops">Proches</string>
     <string name="home_catalog_load_error">Impossible de charger le catalogue Sequo.</string>
     <string name="home_unpin_category">Retirer</string>

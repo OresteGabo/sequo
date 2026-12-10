@@ -480,6 +480,7 @@ internal fun SequoShell(
                         if (it.isBlank()) browseMode = CatalogBrowseMode.All
                     },
                     onResetBrowse = { openCatalog() },
+                    onOpenMarketCategory = { categoryKey -> openCatalog(categoryKey) },
                     language = language,
                     onLanguageChange = onLanguageChange,
                     themePreference = themePreference,
@@ -545,6 +546,7 @@ internal fun SequoContentStage(
     onOpenSearch: () -> Unit,
     onBrowseCategorySelected: (String) -> Unit,
     onResetBrowse: () -> Unit,
+    onOpenMarketCategory: (String) -> Unit,
     language: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
     themePreference: AppThemePreference,
@@ -653,6 +655,7 @@ internal fun SequoContentStage(
             browse = homeBrowse,
             modifier = modifier,
             onDestinationSelected = onDestinationSelected,
+            onOpenMarketCategory = onOpenMarketCategory,
             onAddProduct = onAddProduct,
             onProductSelected = onProductSelected,
             categoryUsage = categoryUsage,

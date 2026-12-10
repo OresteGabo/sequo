@@ -135,6 +135,7 @@
     <string name="home_less">Less</string>
     <string name="home_categories">Categories</string>
     <string name="home_popular_picks">Popular picks</string>
+    <string name="home_explore_categories">Explore more categories</string>
     <string name="home_nearby_shops">Nearby shops</string>
     <string name="home_catalog_load_error">Unable to load Sequo catalog.</string>
     <string name="home_unpin_category">Unpin category</string>
