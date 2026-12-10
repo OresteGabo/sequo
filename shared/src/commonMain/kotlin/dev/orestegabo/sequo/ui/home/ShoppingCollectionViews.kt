@@ -37,8 +37,10 @@ import org.jetbrains.compose.resources.StringResource
 import sequo.shared.generated.resources.Res
 import sequo.shared.generated.resources.empty_browse_all
 import sequo.shared.generated.resources.home_need_back_to_school
+import sequo.shared.generated.resources.home_need_cook_a_meal
 import sequo.shared.generated.resources.home_need_empty_detail
 import sequo.shared.generated.resources.home_need_empty_title
+import sequo.shared.generated.resources.home_need_get_active
 import sequo.shared.generated.resources.home_need_gifts_and_celebrations
 import sequo.shared.generated.resources.home_need_set_up_home
 import sequo.shared.generated.resources.home_need_welcome_baby
@@ -52,6 +54,8 @@ internal fun HomeShoppingNeed.titleResource(): StringResource = when (this) {
     HomeShoppingNeed.WorkFromHome -> Res.string.home_need_work_from_home
     HomeShoppingNeed.WelcomeBaby -> Res.string.home_need_welcome_baby
     HomeShoppingNeed.GiftsAndCelebrations -> Res.string.home_need_gifts_and_celebrations
+    HomeShoppingNeed.CookAMeal -> Res.string.home_need_cook_a_meal
+    HomeShoppingNeed.GetActive -> Res.string.home_need_get_active
 }
 
 @Composable

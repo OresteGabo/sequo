@@ -16,6 +16,8 @@ internal fun HomeShoppingNeed.drawerIcon(): ImageVector = when (this) {
     HomeShoppingNeed.WorkFromHome -> workDesk
     HomeShoppingNeed.WelcomeBaby -> babyOnesie
     HomeShoppingNeed.GiftsAndCelebrations -> ribbonGift
+    HomeShoppingNeed.CookAMeal -> cookingPot
+    HomeShoppingNeed.GetActive -> dumbbell
 }
 
 private val schoolBackpack = shoppingNeedIcon("ShoppingNeed.Backpack") {
@@ -153,6 +155,70 @@ private val ribbonGift = shoppingNeedIcon("ShoppingNeed.Gift") {
     curveTo(12.8f, 5.3f, 14f, 3.3f, 15.8f, 3.3f)
     quadTo(17.7f, 3.3f, 17.7f, 5.2f)
     curveTo(17.7f, 7.1f, 14.8f, 8.1f, 12f, 8.1f)
+}
+
+private val cookingPot = shoppingNeedIcon("ShoppingNeed.CookingPot") {
+    moveTo(5.5f, 11.1f)
+    verticalLineTo(17.4f)
+    quadTo(5.5f, 20.8f, 8.9f, 20.8f)
+    horizontalLineTo(15.1f)
+    quadTo(18.5f, 20.8f, 18.5f, 17.4f)
+    verticalLineTo(11.1f)
+
+    moveTo(3.9f, 11.1f)
+    horizontalLineTo(20.1f)
+    moveTo(8.2f, 11.1f)
+    quadTo(8.7f, 8.5f, 12f, 8.5f)
+    quadTo(15.3f, 8.5f, 15.8f, 11.1f)
+
+    moveTo(3.1f, 13.9f)
+    horizontalLineTo(5.5f)
+    moveTo(18.5f, 13.9f)
+    horizontalLineTo(20.9f)
+
+    moveTo(9.9f, 6f)
+    curveTo(11.4f, 4.8f, 8.8f, 4.5f, 10.1f, 3.2f)
+    moveTo(14.1f, 6f)
+    curveTo(15.6f, 4.8f, 13f, 4.5f, 14.3f, 3.2f)
+}
+
+private val dumbbell = shoppingNeedIcon("ShoppingNeed.Dumbbell") {
+    moveTo(5.9f, 6.5f)
+    horizontalLineTo(7.1f)
+    quadTo(8.4f, 6.5f, 8.4f, 7.8f)
+    verticalLineTo(16.2f)
+    quadTo(8.4f, 17.5f, 7.1f, 17.5f)
+    horizontalLineTo(5.9f)
+    quadTo(4.6f, 17.5f, 4.6f, 16.2f)
+    verticalLineTo(7.8f)
+    quadTo(4.6f, 6.5f, 5.9f, 6.5f)
+    close()
+
+    moveTo(16.9f, 6.5f)
+    horizontalLineTo(18.1f)
+    quadTo(19.4f, 6.5f, 19.4f, 7.8f)
+    verticalLineTo(16.2f)
+    quadTo(19.4f, 17.5f, 18.1f, 17.5f)
+    horizontalLineTo(16.9f)
+    quadTo(15.6f, 17.5f, 15.6f, 16.2f)
+    verticalLineTo(7.8f)
+    quadTo(15.6f, 6.5f, 16.9f, 6.5f)
+    close()
+
+    moveTo(8.4f, 12f)
+    horizontalLineTo(15.6f)
+    moveTo(4.6f, 9.3f)
+    horizontalLineTo(3.8f)
+    quadTo(2.7f, 9.3f, 2.7f, 10.4f)
+    verticalLineTo(13.6f)
+    quadTo(2.7f, 14.7f, 3.8f, 14.7f)
+    horizontalLineTo(4.6f)
+    moveTo(19.4f, 9.3f)
+    horizontalLineTo(20.2f)
+    quadTo(21.3f, 9.3f, 21.3f, 10.4f)
+    verticalLineTo(13.6f)
+    quadTo(21.3f, 14.7f, 20.2f, 14.7f)
+    horizontalLineTo(19.4f)
 }
 
 private fun shoppingNeedIcon(name: String, outline: PathBuilder.() -> Unit): ImageVector =

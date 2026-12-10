@@ -140,6 +140,8 @@
     <string name="home_need_work_from_home">Work from home</string>
     <string name="home_need_welcome_baby">Welcome a baby</string>
     <string name="home_need_gifts_and_celebrations">Gifts &amp; celebrations</string>
+    <string name="home_need_cook_a_meal">Cook a meal</string>
+    <string name="home_need_get_active">Get active</string>
     <string name="home_need_empty_title">No products in this collection right now</string>
     <string name="home_need_empty_detail">Browse the catalogue to find other products from local shops.</string>
     <string name="home_nearby_shops">Nearby shops</string>

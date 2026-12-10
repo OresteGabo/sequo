@@ -140,6 +140,8 @@
     <string name="home_need_work_from_home">Bureau à domicile</string>
     <string name="home_need_welcome_baby">Préparer l’arrivée de bébé</string>
     <string name="home_need_gifts_and_celebrations">Cadeaux et fêtes</string>
+    <string name="home_need_cook_a_meal">Préparer un repas</string>
+    <string name="home_need_get_active">S’équiper pour le sport</string>
     <string name="home_need_empty_title">Aucun produit dans cette sélection pour le moment</string>
     <string name="home_need_empty_detail">Parcourez le catalogue pour découvrir d’autres produits des boutiques locales.</string>
     <string name="home_nearby_shops">Proches</string>

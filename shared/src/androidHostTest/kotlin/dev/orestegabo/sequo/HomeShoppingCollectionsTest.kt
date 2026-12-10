@@ -107,6 +107,62 @@ class HomeShoppingCollectionsTest {
         )
     }
 
+    @Test
+    fun cookAMealIncludesIngredientsAndToolsAcrossDepartments() {
+        val kitchenScale = offer("scale", "Balance de cuisine numérique", "accessories", "Électronique du quotidien")
+        val collections = snapshot(
+            offer("tomatoes", "Tomates", "grocery", "Fruits et légumes"),
+            offer("rice", "Riz parfumé", "grocery", "Grains et céréales"),
+            offer("milk", "Lait frais 1L", "grocery", "Pantry"),
+            offer("oil", "Huile d’arachide", "grocery", "Boissons et huiles"),
+            offer("pepper", "Black pepper", "grocery", "Spices and herbs"),
+            offer("colander", "Passoire inox 20 cm", "home", "Maison et cuisine"),
+            offer("pot", "Stockpot 5 L", "home", "Cookware"),
+            kitchenScale,
+            kitchenScale,
+            offer("prepared-dish", "Riz au poulet", "food", "Repas chauds"),
+            offer("prepared-pantry-dish", "Riz au poulet", "grocery", "Pantry"),
+            offer("juice", "Jus de mangue", "grocery", "Boissons et huiles"),
+            offer("ginger-drink", "Gingembre", "grocery", "Boissons et huiles"),
+            offer("wrong-oil", "Huile de massage", "grocery", "Boissons et huiles"),
+            offer("mug", "Mug céramique", "home", "Maison et cuisine"),
+            offer("wrong-scale", "Balance de cuisine numérique", "electronics", "Phones"),
+            offer("wrong-grocery", "Pagne wax", "grocery", ""),
+        ).homeShoppingCollections()
+        val cooking = collections.single { it.need == HomeShoppingNeed.CookAMeal }
+
+        assertEquals(
+            listOf("tomatoes", "rice", "milk", "oil", "pepper", "colander", "pot", "scale"),
+            cooking.listings.map { it.product.id },
+        )
+        assertSame(kitchenScale.product, cooking.listings.last().product)
+    }
+
+    @Test
+    fun getActiveIncludesSportingGoodsAndExcludesGenericShoesAndAccessories() {
+        val active = snapshot(
+            offer("running-shoes", "Chaussures de course légères", "footwear", "Sport"),
+            offer("walking-sandals", "Sandales de marche à scratch", "footwear", "Hommes"),
+            offer("legacy-sport-shoes", "Baskets sport", "fashion", "Chaussures"),
+            offer("sportswear", "Running shorts", "fashion", "Vêtements adultes"),
+            offer("equipment", "Tapis de yoga", "sports", "Fitness"),
+            offer("cycling-gloves", "Gants de vélo sans doigts", "accessories", "Gants"),
+            offer("activity-tracker", "Bracelet d’activité", "accessories", "Électronique du quotidien"),
+            offer("urban-sneakers", "Baskets urbaines", "footwear", "Quotidien"),
+            offer("fashion-sneakers", "Baskets en toile", "footwear", "Unisexe"),
+            offer("everyday-gloves", "Gants en coton fin", "accessories", "Gants"),
+            offer("everyday-watch", "Montre numérique", "accessories", "Montres"),
+            offer("unrelated-sport", "Jus Sport", "grocery", "Sport"),
+            offer("wrong-shoe-category", "Running shoes by Sequo", "grocery", "Produce"),
+        ).homeShoppingCollections().single { it.need == HomeShoppingNeed.GetActive }
+
+        assertEquals(
+            listOf("running-shoes", "walking-sandals", "legacy-sport-shoes", "sportswear", "equipment",
+                "cycling-gloves", "activity-tracker"),
+            active.listings.map { it.product.id },
+        )
+    }
+
     private val shop = SequoShop(
         name = "Shop", area = null, kind = null, distanceKm = null, eta = null, photoStatus = null,
         openStatus = null, rating = null, consolidation = null, products = emptyList(),
