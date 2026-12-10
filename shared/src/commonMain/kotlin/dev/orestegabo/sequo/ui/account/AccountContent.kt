@@ -2,7 +2,6 @@ package dev.orestegabo.sequo.ui.account
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
@@ -12,7 +11,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.auth.CurrentUser
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
@@ -54,36 +52,17 @@ internal fun AccountContent(
     onAdminLoginRequestsClick: () -> Unit = {},
 ) {
     var detail by remember(currentUser?.id, isGuest) { mutableStateOf<AccountDetail?>(null) }
-    val name = if (isGuest) appText(Res.string.account_guest_title)
-        else currentUser?.displayName ?: appText(Res.string.account_customer)
-    Surface(
-        onClick = { if (isGuest) onSignInRequested() else detail = AccountDetail.Profile },
-        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .45f),
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(56.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (isGuest) Icon(Icons.Filled.PersonOutline, null, tint = MaterialTheme.colorScheme.onPrimary)
-                        else Text(name.firstOrNull { it.isLetter() }?.uppercase() ?: "S",
-                            style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary)
-                    }
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(if (isGuest) appText(Res.string.settings_guest_hint) else appText(Res.string.settings_view_profile),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-            }
-            if (isGuest) Button(onClick = onSignInRequested, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                shape = RoundedCornerShape(14.dp)) { Text(appText(Res.string.account_sign_in_create)) }
-        }
+    val name = currentUser?.displayName?.trim() ?: appText(Res.string.account_customer)
+    val profileProvider = AccountProfileProvider.fromBackend(currentUser?.provider)
+    if (isGuest) {
+        SettingsGuestCard(onSignIn = onSignInRequested)
+    } else {
+        SettingsProfileCard(
+            name = name,
+            email = currentUser?.email?.takeIf { it.isNotBlank() },
+            provider = profileProvider,
+            onOpenProfile = { detail = AccountDetail.Profile },
+        )
     }
     AppPreferencesCard(language, onLanguageChange, themePreference, onThemePreferenceChange)
     if (!isGuest) SettingsGroup(appText(Res.string.settings_your_account)) {
@@ -146,8 +125,10 @@ internal fun AccountContent(
                     AccountDetail.Profile -> {
                         ProfileField(appText(Res.string.settings_name), name)
                         ProfileField(appText(Res.string.settings_email), currentUser?.email ?: appText(Res.string.account_no_email))
-                        ProfileField(appText(Res.string.account_provider),
-                            currentUser?.provider?.lowercase()?.replaceFirstChar { it.uppercase() } ?: appText(Res.string.account_unknown))
+                        ProfileField(
+                            appText(Res.string.account_provider),
+                            profileProvider?.displayLabel() ?: appText(Res.string.account_unknown),
+                        )
                     }
                     AccountDetail.Addresses -> SavedAddressesCard(currentUser?.id, loadSavedAddresses)
                     AccountDetail.Benefits -> {

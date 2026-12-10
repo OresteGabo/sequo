@@ -301,7 +301,9 @@
     <string name="account_sign_in_create">Sign in or create account</string>
     <string name="account_customer">Sequo customer</string>
     <string name="account_no_email">No email loaded</string>
-    <string name="account_provider">Provider</string>
+    <string name="account_provider">Account provider</string>
+    <string name="account_provider_sequo">Sequo account</string>
+    <string name="account_provider_passkey">Passkey</string>
     <string name="account_unknown">unknown</string>
     <string name="account_sign_out">Sign out</string>
     <string name="product_option_choices">Choices</string>
@@ -516,7 +518,6 @@
     <string name="empty_browse_all">Browse all products</string>
     <string name="empty_filter_title">Let’s try another selection</string>
     <string name="empty_filter_detail">Nothing matches these filters right now. Reset them to discover more products and shops.</string>
-    <string name="settings_guest_hint">Your preferences, your way.</string>
     <string name="settings_view_profile">View your profile</string>
     <string name="settings_your_account">Your account</string>
     <string name="settings_addresses_hint">Your delivery destinations</string>

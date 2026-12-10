@@ -2040,7 +2040,7 @@ private fun BackgroundIcon(
     )
 }
 
-private val GoogleIcon: ImageVector
+internal val GoogleIcon: ImageVector
     get() {
         if (_googleIcon != null) {
             return _googleIcon!!
@@ -2102,7 +2102,7 @@ private val GoogleIcon: ImageVector
 
 private var _googleIcon: ImageVector? = null
 
-private val AppleIcon: ImageVector
+internal val AppleIcon: ImageVector
     get() {
         if (_appleIcon != null) {
             return _appleIcon!!
