@@ -1,5 +1,6 @@
 package dev.orestegabo.sequo.ui.chrome
 
+import dev.orestegabo.sequo.design.sequoBrandLogoPainter
 import dev.orestegabo.sequo.design.sequoBrandSymbolPainter
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -59,24 +60,58 @@ internal fun SequoTopAppBar(
 ) {
     val productMode = productListing != null
     val backMode = productMode || showBackButton
-    val searchAvailable = currentDestination != SequoSection.Notifications
-    Row(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val home = currentDestination == SequoSection.Home && !backMode &&
+        sectionTitle == null && sectionSubtitle == null
+
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (home) 4.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (home) 0.dp else 4.dp),
+    ) {
         IconButton(onClick = if (backMode) onBackClick else onMenuClick) {
-            Icon(if (backMode) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.Menu,
+            Icon(
+                imageVector = if (backMode) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.Menu,
                 contentDescription = appText(if (backMode) Res.string.cd_back else Res.string.cd_open_menu),
-                modifier = Modifier.size(23.dp))
+                modifier = if (home) {
+                    Modifier.size(36.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                        .padding(8.dp)
+                } else {
+                    Modifier.size(23.dp)
+                },
+            )
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(productListing?.product?.name ?: sectionTitle ?: currentDestination.appBarTitle(),
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(productListing?.shop?.name ?: sectionSubtitle ?: currentDestination.appBarSubtitle(),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (home) {
+            Box(Modifier.weight(1f).padding(start = 4.dp), contentAlignment = Alignment.CenterStart) {
+                Image(
+                    painter = sequoBrandLogoPainter(),
+                    contentDescription = appText(Res.string.nav_home_title),
+                    modifier = Modifier.size(width = 122.dp, height = 34.dp),
+                    contentScale = ContentScale.Fit,
+                )
+            }
+        } else {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    productListing?.product?.name ?: sectionTitle ?: currentDestination.appBarTitle(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                (productListing?.shop?.name ?: sectionSubtitle ?: currentDestination.appBarSubtitle())?.let { subtitle ->
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         if (!productMode && currentDestination != SequoSection.Notifications) {
-            if (searchAvailable) IconButton(onClick = onSearchClick) {
+            IconButton(onClick = onSearchClick) {
                 Icon(Icons.Filled.Search, appText(Res.string.cd_search), modifier = Modifier.size(23.dp))
             }
             onFavoritesClick?.let { openFavorites ->
@@ -105,9 +140,9 @@ private fun SequoSection.appBarTitle(): String =
     }
 
 @Composable
-private fun SequoSection.appBarSubtitle(): String =
+private fun SequoSection.appBarSubtitle(): String? =
     when (this) {
-        SequoSection.Home -> appText(Res.string.nav_home_subtitle)
+        SequoSection.Home -> null
         SequoSection.Markets -> appText(Res.string.nav_markets_subtitle)
         SequoSection.Basket -> appText(Res.string.nav_basket_subtitle)
         SequoSection.Orders -> appText(Res.string.nav_orders_subtitle)
