@@ -36,8 +36,17 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
             setBody(CartQuantityRequest(quantity))
         }.body()
 
+    suspend fun setSavedForLater(token: String, lineId: String, savedForLater: Boolean): CartSnapshot =
+        client.put("/api/cart/items/$lineId/saved-for-later") {
+            bearerAuth(token)
+            setBody(CartSaveForLaterRequest(savedForLater))
+        }.body()
+
     suspend fun remove(token: String, lineId: String): CartSnapshot =
         client.delete("/api/cart/items/$lineId") { bearerAuth(token) }.body()
+
+    suspend fun clear(token: String): CartSnapshot =
+        client.delete("/api/cart") { bearerAuth(token) }.body()
 
     suspend fun quote(token: String, addressId: String, relayPointId: String? = null, deliveryMode: String? = null,
         redeemLoyaltyPoints: Boolean = false): CartQuote = client.get("/api/cart/quote") {
@@ -138,18 +147,33 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
 private data class CartQuantityRequest(val quantity: Int)
 
 @Serializable
+private data class CartSaveForLaterRequest(val savedForLater: Boolean)
+
+@Serializable
 private data class CartItemRequest(val productId: String, val quantity: Int, val selections: List<ProductOptionSelection>, val bargainingThreadId: String? = null)
 
 @Serializable
-internal data class CartSnapshot(val items: List<CartLine>, val totalItems: Int, val subtotalCfa: Int) {
+internal data class CartSnapshot(
+    val items: List<CartLine>,
+    val totalItems: Int,
+    val subtotalCfa: Int,
+    val savedItems: List<CartLine> = emptyList(),
+) {
     fun quantityAfter(lineId: String, delta: Int): Int? {
         require(delta == -1 || delta == 1)
-        return items.singleOrNull { it.id == lineId }?.let { (it.quantity + delta).coerceIn(1, 99) }
+        val line = items.singleOrNull { it.id == lineId } ?: savedItems.singleOrNull { it.id == lineId }
+        return line?.let { (it.quantity + delta).coerceIn(1, 99) }
     }
 
-    fun findLine(productId: String, selections: List<ProductOptionSelection>, bargainingThreadId: String? = null): CartLine? {
+    fun findLine(
+        productId: String,
+        selections: List<ProductOptionSelection>,
+        bargainingThreadId: String? = null,
+        includeSaved: Boolean = false,
+    ): CartLine? {
         val choices = selections.associate { it.groupId to it.optionIds }
-        return items.firstOrNull { line ->
+        val lines = if (includeSaved) items + savedItems else items
+        return lines.firstOrNull { line ->
             line.product.id == productId && line.bargainingThreadId == bargainingThreadId && line.selections.associate { it.groupId to it.optionIds } == choices
         }
     }
@@ -174,6 +198,8 @@ internal data class CartProduct(
     val id: String,
     val name: String,
     val customizations: List<ProductOptionGroup> = emptyList(),
+    val imageUrl: String? = null,
+    val imageUrls: List<String> = emptyList(),
 )
 
 @Serializable

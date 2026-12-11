@@ -48,4 +48,42 @@ class CartQuantityClientTest {
             assertEquals(5, body!!["quantity"]!!.jsonPrimitive.int)
         } finally { client.close(); server.stop(0) }
     }
+
+    @Test fun saveForLaterKeepsTheConfiguredLineSeparateFromTheActiveSubtotal() = runBlocking {
+        val active = line("line-small", 1, "S")
+        val saved = line("line-large", 4, "L")
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val updates = mutableListOf<Pair<String, JsonObject>>()
+        server.createContext("/api/cart/items/line-large/saved-for-later") { exchange ->
+            val body = Json.parseToJsonElement(exchange.requestBody.readBytes().decodeToString()).jsonObject
+            updates += exchange.requestMethod to body
+            val snapshot = if (body.getValue("savedForLater").jsonPrimitive.boolean) {
+                CartSnapshot(listOf(active), 1, 1000, listOf(saved))
+            } else {
+                CartSnapshot(listOf(active, saved), 5, 5000)
+            }
+            val bytes = Json.encodeToString(CartSnapshot.serializer(), snapshot).encodeToByteArray()
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        val client = CartApiClient(createSequoHttpClient("http://127.0.0.1:${server.address.port}"))
+        try {
+            val setAside = client.setSavedForLater("fixture-token", saved.id, true)
+            assertEquals(listOf(active), setAside.items)
+            assertEquals(listOf(saved), setAside.savedItems)
+            assertEquals(1000, setAside.subtotalCfa)
+            assertNull(setAside.findLine(saved.product.id, saved.selections))
+            assertEquals(saved, setAside.findLine(saved.product.id, saved.selections, includeSaved = true))
+
+            val restored = client.setSavedForLater("fixture-token", saved.id, false)
+            assertEquals(listOf(active, saved), restored.items)
+            assertTrue(restored.savedItems.isEmpty())
+            assertEquals(listOf(true, false).map { "PUT" to buildJsonObject { put("savedForLater", it) } }, updates)
+        } finally {
+            client.close()
+            server.stop(0)
+        }
+    }
 }
