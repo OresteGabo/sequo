@@ -85,6 +85,7 @@ internal fun SequoShell(
     openNotificationsRequest: Int,
     onSignInRequested: () -> Unit,
     onLogout: () -> Unit,
+    onRequestAccountDeletion: suspend () -> Unit,
 ) {
     var currentDestination by remember { mutableStateOf(SequoSection.Home) }
     var notificationBackDestination by remember { mutableStateOf<SequoSection?>(null) }
@@ -630,6 +631,7 @@ internal fun SequoShell(
                     onOpenLegal = onOpenLegal,
                     onSignInRequested = onSignInRequested,
                     onLogout = onLogout,
+                    onRequestAccountDeletion = onRequestAccountDeletion,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -687,6 +689,7 @@ internal fun SequoContentStage(
     onOpenLegal: (LegalInitialTab) -> Unit,
     onSignInRequested: () -> Unit,
     onLogout: () -> Unit,
+    onRequestAccountDeletion: suspend () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -863,6 +866,7 @@ internal fun SequoContentStage(
                         isGuest = isGuest,
                         onSignInRequested = onSignInRequested,
                         onLogout = onLogout,
+                        onRequestAccountDeletion = onRequestAccountDeletion,
                     )
                 }
             }

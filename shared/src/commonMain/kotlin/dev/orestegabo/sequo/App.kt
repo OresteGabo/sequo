@@ -20,6 +20,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.orestegabo.sequo.core.account.AccountDataClient
 import dev.orestegabo.sequo.core.auth.AppleSignInResult
 import dev.orestegabo.sequo.core.auth.AuthApiClient
 import dev.orestegabo.sequo.core.auth.AuthApiException
@@ -32,6 +35,7 @@ import dev.orestegabo.sequo.core.auth.GoogleSignInFailureReason
 import dev.orestegabo.sequo.core.auth.GoogleSignInResult
 import dev.orestegabo.sequo.core.auth.SecureSessionCache
 import dev.orestegabo.sequo.core.auth.SecureSessionUnlockResult
+import dev.orestegabo.sequo.core.auth.endsLocalSession
 import dev.orestegabo.sequo.core.auth.rememberAuthDeviceId
 import dev.orestegabo.sequo.core.auth.rememberAuthSessionStore
 import dev.orestegabo.sequo.core.auth.rememberBiometricAuthenticator
@@ -135,6 +139,10 @@ private fun SequoApp(
     var guestMode by rememberSaveable { mutableStateOf(false) }
     var legalScreenTab by rememberSaveable { mutableStateOf<LegalInitialTab?>(null) }
     var authErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletionReceiptVisible by rememberSaveable { mutableStateOf(false) }
+    var deletionInProgress by remember { mutableStateOf(false) }
+    var sessionClosing by remember { mutableStateOf(false) }
+    var sessionRevalidationInProgress by remember { mutableStateOf(false) }
     var googleSignInInProgress by remember { mutableStateOf(false) }
     var appleSignInInProgress by remember { mutableStateOf(false) }
     var emailAuthInProgress by remember { mutableStateOf(false) }
@@ -184,14 +192,46 @@ private fun SequoApp(
         onDispose { authRepository.close() }
     }
 
-    suspend fun clearSuggestedAccountSession() {
+    suspend fun clearSuggestedAccountSession(revokeServer: Boolean = true) {
         currentUser = null
         rememberedUser = null
         isAuthenticated = false
         guestMode = false
         authErrorMessage = null
-        runCatching { authRepository.logout() }
+        if (revokeServer) {
+            runCatching { authRepository.logout() }
+        } else {
+            runCatching { authRepository.clearLocalSession() }
+        }
         runCatching { onGoogleSignOut() }
+    }
+
+    fun closeSignedInSession(deletionRequested: Boolean = false, sessionRevoked: Boolean = false) {
+        if (sessionClosing) return
+        sessionClosing = true
+        scope.launch {
+            try {
+                clearSuggestedAccountSession(revokeServer = !deletionRequested && !sessionRevoked)
+                if (deletionRequested) deletionReceiptVisible = true
+                if (sessionRevoked) authErrorMessage = signInAgain
+            } finally {
+                sessionClosing = false
+            }
+        }
+    }
+
+    suspend fun restoreAccountSession(): CurrentUser? = try {
+        authRepository.restoreSavedSession()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: AuthApiException) {
+        if (error.endsLocalSession) {
+            clearSuggestedAccountSession(revokeServer = false)
+            authErrorMessage = signInAgain
+        }
+        null
+    } catch (_: Exception) {
+        null
     }
 
     LaunchedEffect(authRepository) {
@@ -202,7 +242,7 @@ private fun SequoApp(
                 authRepository.migrateSavedSessionToSecureCache()
             }
 
-            val restoredUser = runCatching { authRepository.restoreSavedSession() }.getOrNull()
+            val restoredUser = restoreAccountSession()
             if (restoredUser != null) {
                 currentUser = restoredUser
                 rememberedUser = restoredUser
@@ -213,6 +253,7 @@ private fun SequoApp(
                 return@LaunchedEffect
             }
 
+            isAuthenticated = false
             if (authRepository.hasCachedRefreshToken()) {
                 when (val unlockResult = authRepository.unlockCachedSession(
                     BiometricPromptConfig(
@@ -222,7 +263,7 @@ private fun SequoApp(
                     ),
                 )) {
                     is SecureSessionUnlockResult.Unlocked -> {
-                        val user = runCatching { authRepository.restoreSavedSession() }.getOrNull()
+                        val user = restoreAccountSession()
                         currentUser = user
                         user?.let {
                             rememberedUser = it
@@ -265,12 +306,38 @@ private fun SequoApp(
         }
     }
 
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val account = currentUser
+        if (account != null && isAuthenticated && sessionRestoreChecked && !deletionInProgress &&
+            !sessionClosing && !sessionRevalidationInProgress
+        ) {
+            sessionRevalidationInProgress = true
+            scope.launch {
+                try {
+                    if (authRepository.restoreSavedSession() == null && currentUser === account && !deletionInProgress) {
+                        closeSignedInSession(sessionRevoked = true)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: AuthApiException) {
+                    if (error.endsLocalSession && currentUser === account && !deletionInProgress) {
+                        closeSignedInSession(sessionRevoked = true)
+                    }
+                } catch (_: Exception) {
+                    // A temporary connection failure does not invalidate this session.
+                } finally {
+                    sessionRevalidationInProgress = false
+                }
+            }
+        }
+    }
+
     if (showSplash) {
         SplashScreen(onTimeout = { showSplash = false })
         return
     }
 
-    if (!sessionRestoreChecked) {
+    if (!sessionRestoreChecked || sessionClosing) {
         SplashScreen()
         return
     }
@@ -361,6 +428,9 @@ private fun SequoApp(
                                 }
                             }.onFailure { error ->
                                 if (error is CancellationException) throw error
+                                if (error is AuthApiException && error.endsLocalSession) {
+                                    clearSuggestedAccountSession(revokeServer = false)
+                                }
                                 authErrorMessage = userFacingAuthError(error, signInAgain, language)
                             }
                         } finally {
@@ -535,7 +605,18 @@ private fun SequoApp(
                 },
                 onPrivacyTermsClick = { legalScreenTab = LegalInitialTab.Privacy },
             )
-            authErrorMessage?.let { message ->
+            if (deletionReceiptVisible) {
+                AlertDialog(
+                    onDismissRequest = { deletionReceiptVisible = false },
+                    title = { Text(appText(Res.string.settings_delete_received)) },
+                    text = { Text(appText(Res.string.settings_delete_received_detail)) },
+                    confirmButton = {
+                        TextButton(onClick = { deletionReceiptVisible = false }) {
+                            Text(appText(Res.string.common_ok))
+                        }
+                    },
+                )
+            } else authErrorMessage?.let { message ->
                 AlertDialog(
                     onDismissRequest = { authErrorMessage = null },
                     title = { Text(appText(Res.string.auth_dialog_title)) },
@@ -570,12 +651,18 @@ private fun SequoApp(
                 isAuthenticated = false
                 currentUser = null
             },
-            onLogout = {
-                scope.launch {
-                    clearSuggestedAccountSession()
-                    currentUser = null
-                    isAuthenticated = false
-                    guestMode = false
+            onLogout = { closeSignedInSession() },
+            onRequestAccountDeletion = {
+                check(!deletionInProgress && !sessionClosing)
+                deletionInProgress = true
+                val client = AccountDataClient()
+                try {
+                    val token = checkNotNull(authRepository.getSavedSession()).accessToken
+                    client.requestDeletion(token)
+                    closeSignedInSession(deletionRequested = true)
+                } finally {
+                    client.close()
+                    deletionInProgress = false
                 }
             },
         )

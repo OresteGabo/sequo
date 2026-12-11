@@ -83,13 +83,7 @@ class MainActivity : ComponentActivity() {
             AndroidDocumentExportHost {
                 App(
                     onGoogleSignIn = ::signInWithGoogle,
-                    onGoogleSignOut = {
-                        try {
-                            credentialManager.clearCredentialState(ClearCredentialStateRequest())
-                        } catch (error: Throwable) {
-                            Log.w(GoogleSignInTag, "Could not clear Google credential state.")
-                        }
-                    },
+                    onGoogleSignOut = ::clearGoogleSignInState,
                     onHomeEntered = ::notifyHomeReached,
                     openNotificationsRequest = openNotificationsRequest.value,
                 )
@@ -264,6 +258,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val legacyGoogleSignInClient by lazy {
+        val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestIdToken(getString(R.string.google_server_client_id))
+            .requestEmail()
+            .requestProfile()
+            .build()
+        GoogleSignIn.getClient(this, options)
+    }
+
+    private suspend fun clearGoogleSignInState() {
+        try {
+            credentialManager.clearCredentialState(ClearCredentialStateRequest())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            Log.w(GoogleSignInTag, "Could not clear Google credential state.")
+        }
+
+        if (GoogleSignIn.getLastSignedInAccount(this) != null) {
+            suspendCancellableCoroutine<Unit> { continuation ->
+                legacyGoogleSignInClient.signOut().addOnCompleteListener { task ->
+                    if (!task.isSuccessful) Log.w(GoogleSignInTag, "Could not clear legacy Google sign-in state.")
+                    if (continuation.isActive) continuation.resume(Unit)
+                }
+            }
+        }
+    }
+
     private suspend fun signInWithLegacyGoogleClient(): GoogleSignInResult =
         suspendCancellableCoroutine { continuation ->
             if (legacyGoogleSignInContinuation != null) {
@@ -271,12 +293,7 @@ class MainActivity : ComponentActivity() {
                 return@suspendCancellableCoroutine
             }
 
-            val googleSignInOptions = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                .requestIdToken(getString(R.string.google_server_client_id))
-                .requestEmail()
-                .requestProfile()
-                .build()
-            val googleSignInClient = GoogleSignIn.getClient(this, googleSignInOptions)
+            val googleSignInClient = legacyGoogleSignInClient
 
             continuation.invokeOnCancellation {
                 if (legacyGoogleSignInContinuation === continuation) {

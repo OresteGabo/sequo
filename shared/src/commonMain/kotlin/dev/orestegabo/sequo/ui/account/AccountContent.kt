@@ -46,12 +46,14 @@ internal fun AccountContent(
     onOpenLegal: (LegalInitialTab) -> Unit,
     onSignInRequested: () -> Unit,
     onLogout: () -> Unit,
+    onRequestAccountDeletion: suspend () -> Unit,
     accountAccessToken: suspend () -> String?,
     exportPreferences: Map<String, String>,
     pendingAdminLoginRequestCount: Int = 0,
     onAdminLoginRequestsClick: () -> Unit = {},
 ) {
     var detail by remember(currentUser?.id, isGuest) { mutableStateOf<AccountDetail?>(null) }
+    var deletionSubmitting by remember(currentUser?.id) { mutableStateOf(false) }
     val name = currentUser?.displayName?.trim() ?: appText(Res.string.account_customer)
     val profileProvider = AccountProfileProvider.fromBackend(currentUser?.provider)
     if (isGuest) {
@@ -107,7 +109,18 @@ internal fun AccountContent(
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     detail?.let { page ->
-        ModalBottomSheet(onDismissRequest = { detail = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        ModalBottomSheet(
+            onDismissRequest = { if (!deletionSubmitting) detail = null },
+            sheetState = rememberModalBottomSheetState(
+                skipPartiallyExpanded = true,
+                confirmValueChange = { !deletionSubmitting || it != SheetValue.Hidden },
+            ),
+            sheetGesturesEnabled = !deletionSubmitting,
+            properties = ModalBottomSheetProperties(
+                shouldDismissOnBackPress = !deletionSubmitting,
+                shouldDismissOnClickOutside = !deletionSubmitting,
+            ),
+        ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
                 .padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -119,7 +132,9 @@ internal fun AccountContent(
                         AccountDetail.Data -> Res.string.settings_download_data
                         AccountDetail.Delete -> Res.string.settings_delete_account
                     }), modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = { detail = null }) { Icon(Icons.Filled.Close, appText(Res.string.settings_close)) }
+                    IconButton(onClick = { if (!deletionSubmitting) detail = null }, enabled = !deletionSubmitting) {
+                        Icon(Icons.Filled.Close, appText(Res.string.settings_close))
+                    }
                 }
                 when (page) {
                     AccountDetail.Profile -> {
@@ -137,7 +152,13 @@ internal fun AccountContent(
                     }
                     AccountDetail.About -> AboutSequoContent(onOpenLegal)
                     AccountDetail.Data, AccountDetail.Delete -> key(currentUser?.id, page) {
-                        AccountDataContent(accountAccessToken, exportPreferences, deletion = page == AccountDetail.Delete)
+                        AccountDataContent(
+                            accessToken = accountAccessToken,
+                            preferences = exportPreferences,
+                            deletion = page == AccountDetail.Delete,
+                            onDeletionSubmitting = { deletionSubmitting = it },
+                            onRequestAccountDeletion = onRequestAccountDeletion,
+                        )
                     }
                 }
             }

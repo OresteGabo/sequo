@@ -1,7 +1,10 @@
 package dev.orestegabo.sequo.core.auth
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class AuthRepository(
     private val authApiClient: AuthApiClient,
@@ -81,16 +84,20 @@ class AuthRepository(
     suspend fun restoreSavedSession(): CurrentUser? = sessionMutation.withLock {
         val session = sessionStore.get() ?: return@withLock null
 
-        runCatching {
-            authApiClient.currentUser(session.accessToken)
-        }.getOrElse { firstError ->
-            if ((firstError as? AuthApiException)?.statusCode != 401) throw firstError
-
-            val refreshedSession = authApiClient.refreshSession(session.refreshToken)
-            saveSession(refreshedSession)
-            authApiClient.currentUser(refreshedSession.accessToken)
-        }.also { user ->
+        try {
+            val user = try {
+                authApiClient.currentUser(session.accessToken)
+            } catch (error: AuthApiException) {
+                if (error.statusCode != 401) throw error
+                val refreshed = authApiClient.refreshSession(session.refreshToken)
+                saveSession(refreshed)
+                authApiClient.currentUser(refreshed.accessToken)
+            }
             sessionStore.saveRememberedUser(user)
+            user
+        } catch (error: AuthApiException) {
+            if (error.endsLocalSession) clearStoredSession()
+            throw error
         }
     }
 
@@ -115,15 +122,30 @@ class AuthRepository(
     suspend fun unlockCachedSession(promptConfig: BiometricPromptConfig = BiometricPromptConfig()): SecureSessionUnlockResult =
         secureSessionCache.unlockCachedSession(promptConfig)
 
+    internal suspend fun clearLocalSession() = sessionMutation.withLock {
+        clearStoredSession()
+    }
+
     suspend fun logout() = sessionMutation.withLock {
         val session = sessionStore.get()
+        clearStoredSession()
         if (session != null) {
-            runCatching {
+            try {
                 authApiClient.logout(session.refreshToken)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failed server logout must not keep this device signed in.
             }
         }
-        sessionStore.clear()
-        secureSessionCache.clearSession()
+    }
+
+    private suspend fun clearStoredSession() = withContext(NonCancellable) {
+        try {
+            sessionStore.clear()
+        } finally {
+            secureSessionCache.clearSession()
+        }
     }
 
     fun close() {
@@ -135,6 +157,9 @@ class AuthRepository(
         secureSessionCache.cache(session)
     }
 }
+
+internal val AuthApiException.endsLocalSession: Boolean
+    get() = statusCode == 401 || statusCode == 403
 
 class GoogleIdTokenMissingException : Exception(
     AuthUserMessage.GoogleSignInTemporarilyUnavailable.name,

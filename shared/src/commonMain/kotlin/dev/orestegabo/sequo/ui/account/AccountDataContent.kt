@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import dev.orestegabo.sequo.core.account.*
 import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.platform.*
@@ -40,7 +41,13 @@ internal fun AboutSequoContent(onOpenLegal: (LegalInitialTab) -> Unit) {
 }
 
 @Composable
-internal fun AccountDataContent(accessToken: suspend () -> String?, preferences: Map<String, String>, deletion: Boolean) {
+internal fun AccountDataContent(
+    accessToken: suspend () -> String?,
+    preferences: Map<String, String>,
+    deletion: Boolean,
+    onDeletionSubmitting: (Boolean) -> Unit,
+    onRequestAccountDeletion: suspend () -> Unit,
+) {
     val client = remember { AccountDataClient() }
     DisposableEffect(client) { onDispose(client::close) }
     val saver = rememberAccountArchiveSaver()
@@ -49,125 +56,132 @@ internal fun AccountDataContent(accessToken: suspend () -> String?, preferences:
     var submitting by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<StringResource?>(null) }
     var exportSaved by remember { mutableStateOf(false) }
-    var statuses by remember { mutableStateOf<List<AccountDeletionStatus>>(emptyList()) }
-    var loading by remember { mutableStateOf(deletion) }
-    var statusFailed by remember { mutableStateOf(false) }
-    var reload by remember { mutableStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
-    var confirmation by remember { mutableStateOf("") }
-    LaunchedEffect(deletion, reload) {
-        if (!deletion) return@LaunchedEffect
-        loading = true
-        statusFailed = false
-        try { statuses = client.deletions(checkNotNull(accessToken())) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { statusFailed = true }
-        finally { loading = false }
-    }
+    var deletionFailed by remember { mutableStateOf(false) }
     val busy = exporting || submitting
-    val pending = statuses.any { it.status in setOf("REQUESTED", "UNDER_REVIEW", "APPROVED") }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(20.dp)) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(Icons.Filled.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
-            Text(appText(if (deletion) Res.string.settings_export_first else Res.string.settings_export_title),
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(appText(Res.string.settings_export_description), style = MaterialTheme.typography.bodyMedium)
-            Text(appText(Res.string.settings_export_private), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = !busy,
-                onClick = {
-                    exporting = true
-                    message = null
-                    scope.launch {
-                        try {
-                            val archive = client.archive(checkNotNull(accessToken()), preferences)
-                            message = when (saver.save(archive)) {
-                                ArchiveSaveResult.Saved -> { exportSaved = true; Res.string.settings_export_saved }
-                                ArchiveSaveResult.Cancelled -> Res.string.settings_export_cancelled
-                                ArchiveSaveResult.Busy -> Res.string.settings_export_busy
-                                ArchiveSaveResult.Failed -> Res.string.settings_export_failed
-                            }
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (error: SequoApiException) {
-                            message = when (error.statusCode) {
-                                413 -> Res.string.settings_export_too_large
-                                429 -> Res.string.settings_export_rate_limit
-                                else -> Res.string.settings_export_failed
-                            }
-                        } catch (_: Exception) { message = Res.string.settings_export_failed }
-                        finally { exporting = false }
+
+    fun downloadData() {
+        if (exporting || submitting) return
+        exporting = true
+        message = null
+        scope.launch {
+            try {
+                val archive = client.archive(checkNotNull(accessToken()), preferences)
+                message = when (saver.save(archive)) {
+                    ArchiveSaveResult.Saved -> {
+                        exportSaved = true
+                        Res.string.settings_export_saved
                     }
-                }) {
-                if (exporting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Icon(if (exportSaved) Icons.Filled.CheckCircle else Icons.Filled.Download, contentDescription = null)
-                Spacer(Modifier.width(10.dp))
-                Text(appText(if (exporting) Res.string.settings_export_preparing else Res.string.settings_download_data))
+                    ArchiveSaveResult.Cancelled -> Res.string.settings_export_cancelled
+                    ArchiveSaveResult.Busy -> Res.string.settings_export_busy
+                    ArchiveSaveResult.Failed -> Res.string.settings_export_failed
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: SequoApiException) {
+                message = when (error.statusCode) {
+                    413 -> Res.string.settings_export_too_large
+                    429 -> Res.string.settings_export_rate_limit
+                    else -> Res.string.settings_export_failed
+                }
+            } catch (_: Exception) {
+                message = Res.string.settings_export_failed
+            } finally {
+                exporting = false
+            }
+        }
+    }
+
+    val downloadLabel: @Composable () -> Unit = {
+        if (exporting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        else Icon(if (exportSaved) Icons.Filled.CheckCircle else Icons.Filled.Download, contentDescription = null)
+        Spacer(Modifier.width(10.dp))
+        Text(appText(if (exporting) Res.string.settings_export_preparing else Res.string.settings_download_data))
+    }
+
+    if (deletion) {
+        Text(appText(Res.string.settings_delete_explanation), style = MaterialTheme.typography.bodyMedium)
+        OutlinedButton(
+            onClick = {
+                deletionFailed = false
+                confirm = true
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        ) {
+            Text(appText(Res.string.settings_request_deletion))
+        }
+        TextButton(
+            onClick = ::downloadData,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { downloadLabel() }
+    } else {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Filled.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+                Text(appText(Res.string.settings_export_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(appText(Res.string.settings_export_description), style = MaterialTheme.typography.bodyMedium)
+                Text(appText(Res.string.settings_export_private), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(
+                    onClick = ::downloadData,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                ) { downloadLabel() }
             }
         }
     }
     message?.let { Text(appText(it), style = MaterialTheme.typography.bodyMedium) }
-    if (deletion) {
-        HorizontalDivider()
-        Text(appText(Res.string.settings_delete_explanation), style = MaterialTheme.typography.bodyMedium)
-        Text(appText(Res.string.settings_delete_retention), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        when {
-            loading -> CircularProgressIndicator(Modifier.size(24.dp))
-            statusFailed -> {
-                Text(appText(Res.string.settings_delete_status_failed), color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = { reload++ }, enabled = !busy) { Text(appText(Res.string.cart_refresh)) }
-            }
-            else -> {
-                statuses.firstOrNull()?.let { status ->
-                    Text(appText(deletionStatusLabel(status.status)), style = MaterialTheme.typography.titleSmall)
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { if (!submitting) confirm = false },
+            properties = DialogProperties(dismissOnBackPress = !submitting, dismissOnClickOutside = !submitting),
+            icon = { Icon(Icons.Filled.PersonRemove, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text(appText(Res.string.settings_delete_confirm_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(appText(Res.string.settings_delete_confirm_detail))
+                    Text(appText(Res.string.settings_delete_retention), style = MaterialTheme.typography.bodySmall)
+                    if (deletionFailed) {
+                        Text(appText(Res.string.settings_delete_failed), color = MaterialTheme.colorScheme.error)
+                    }
                 }
-                if (!pending) OutlinedButton(onClick = { confirmation = ""; confirm = true }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
-                    Text(appText(Res.string.settings_request_deletion))
+            },
+            dismissButton = {
+                TextButton(enabled = !submitting, onClick = { if (!submitting) confirm = false }) {
+                    Text(appText(Res.string.common_cancel))
                 }
-                else TextButton(onClick = { reload++ }, enabled = !busy) { Text(appText(Res.string.cart_refresh)) }
-            }
-        }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !submitting,
+                    onClick = {
+                        if (submitting || !confirm) return@TextButton
+                        submitting = true
+                        onDeletionSubmitting(true)
+                        deletionFailed = false
+                        scope.launch {
+                            try {
+                                onRequestAccountDeletion()
+                                confirm = false
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                deletionFailed = true
+                            } finally {
+                                submitting = false
+                                onDeletionSubmitting(false)
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    if (submitting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text(appText(Res.string.settings_delete_confirm_action))
+                }
+            },
+        )
     }
-    if (confirm) AlertDialog(onDismissRequest = { if (!submitting) confirm = false },
-        icon = { Icon(Icons.Filled.PersonRemove, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-        title = { Text(appText(Res.string.settings_delete_account)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(appText(Res.string.settings_delete_confirm_detail))
-                if (!exportSaved) Text(appText(Res.string.settings_delete_export_reminder), style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(value = confirmation, onValueChange = { confirmation = it }, enabled = !submitting,
-                    label = { Text(appText(Res.string.settings_delete_type)) }, singleLine = true)
-            }
-        },
-        dismissButton = { TextButton(enabled = !submitting, onClick = { confirm = false }) { Text(appText(Res.string.settings_delete_cancel)) } },
-        confirmButton = {
-            TextButton(enabled = confirmation == "DELETE" && !submitting, onClick = {
-                submitting = true
-                message = null
-                scope.launch {
-                    try {
-                        val result = client.requestDeletion(checkNotNull(accessToken()))
-                        statuses = listOf(result)
-                        confirm = false
-                        message = Res.string.settings_delete_received
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { message = Res.string.settings_delete_failed; confirm = false }
-                    finally { submitting = false }
-                }
-            }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
-                Text(appText(if (submitting) Res.string.checkout_submitting else Res.string.settings_request_deletion))
-            }
-        })
-}
-
-private fun deletionStatusLabel(status: String) = when (status) {
-    "REQUESTED" -> Res.string.settings_delete_pending
-    "UNDER_REVIEW" -> Res.string.settings_delete_review
-    "APPROVED" -> Res.string.settings_delete_approved
-    "COMPLETED" -> Res.string.settings_delete_complete
-    "REJECTED" -> Res.string.settings_delete_rejected
-    "CANCELLED" -> Res.string.settings_delete_cancelled
-    else -> Res.string.settings_delete_status_failed
 }
