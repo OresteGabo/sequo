@@ -1,60 +1,75 @@
 package dev.orestegabo.sequo.ui.basket
 
-import dev.orestegabo.sequo.ui.components.SequoEmptyState
-import dev.orestegabo.sequo.ui.components.EmptyStateVisual
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.ui.text.font.FontWeight
-import dev.orestegabo.sequo.ui.components.SequoCard
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.key
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoPanel
+import androidx.compose.ui.unit.sp
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
 import dev.orestegabo.sequo.core.catalog.CartLine
 import dev.orestegabo.sequo.core.catalog.CartQuote
 import dev.orestegabo.sequo.core.catalog.CartSnapshot
-import dev.orestegabo.sequo.core.catalog.CheckoutSummary
+import dev.orestegabo.sequo.core.catalog.CatalogSnapshot
 import dev.orestegabo.sequo.core.catalog.CheckoutProvider
+import dev.orestegabo.sequo.core.catalog.CheckoutSummary
+import dev.orestegabo.sequo.core.catalog.DeliveryAddressInput
+import dev.orestegabo.sequo.core.catalog.DeliveryModeOffer
 import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
+import dev.orestegabo.sequo.core.catalog.RelayDestination
+import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.core.network.SequoApiException
+import dev.orestegabo.sequo.core.platform.PlatformBackHandler
+import dev.orestegabo.sequo.design.SequoDesign
+import dev.orestegabo.sequo.design.SequoPanel
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.logic.formatCfa
-import dev.orestegabo.sequo.logic.displayLabel
+import dev.orestegabo.sequo.model.SequoProductListing
+import dev.orestegabo.sequo.ui.components.EmptyStateVisual
+import dev.orestegabo.sequo.ui.components.SequoEmptyState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
 import sequo.shared.generated.resources.*
 
+private val CheckoutProgressGap = 22.dp
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BasketContent(
     cart: CartSnapshot?,
+    catalog: CatalogSnapshot?,
     busy: Boolean,
     pendingLineIds: Set<String>,
     failedLineIds: Set<String>,
@@ -62,145 +77,110 @@ internal fun BasketContent(
     onRefresh: () -> Unit,
     onQuantity: (String, Int) -> Unit,
     onRemove: (String) -> Unit,
+    onSetAside: (String, Boolean) -> Unit,
     loadAddresses: suspend () -> List<SavedDeliveryAddress>,
-    saveAddress: suspend (String?, dev.orestegabo.sequo.core.catalog.DeliveryAddressInput) -> SavedDeliveryAddress,
+    saveAddress: suspend (String?, DeliveryAddressInput) -> SavedDeliveryAddress,
     loadQuote: suspend (String, String?, String?, Boolean) -> CartQuote,
     loadLoyalty: suspend () -> LoyaltyBalance?,
-    loadRelayPoints: suspend () -> List<dev.orestegabo.sequo.core.catalog.RelayDestination>,
+    loadRelayPoints: suspend () -> List<RelayDestination>,
     loadPaymentProviders: suspend () -> List<CheckoutProvider>,
     submitCheckout: suspend (CartQuote, String) -> CheckoutSummary,
     onOpenOrders: () -> Unit,
     onBrowse: () -> Unit,
+    allowSystemBack: Boolean,
+    modifier: Modifier = Modifier,
+    onProgressChanged: (CheckoutStep, Boolean) -> Unit = { _, _ -> },
+    onApplyPromoCode: suspend (String) -> CartPromoCodeResult = { CartPromoCodeResult.Unavailable },
 ) {
+    var requestedStep by remember { mutableStateOf(CheckoutStep.Cart) }
     var submitting by remember { mutableStateOf(false) }
-    var providers by remember { mutableStateOf<List<CheckoutProvider>?>(null) }
-    var providersFailed by remember { mutableStateOf(false) }
-    LaunchedEffect(busy, cart?.items?.isEmpty()) {
-        if (busy || cart?.items?.isEmpty() != false) return@LaunchedEffect
-        providersFailed = false
-        providers = null
-        try {
-            providers = loadPaymentProviders()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            providers = null
-            providersFailed = true
-        }
-    }
     var checkoutError by remember { mutableStateOf<CheckoutError?>(null) }
+    var promoCode by remember { mutableStateOf("") }
+    var promoResult by remember { mutableStateOf<CartPromoCodeResult?>(null) }
+    var applyingPromo by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val editingEnabled = !busy && !submitting
-    if (busy && cart?.items.isNullOrEmpty()) Text(appText(Res.string.cart_loading))
-    if (failed) Text(appText(Res.string.cart_load_failed), color = MaterialTheme.colorScheme.error)
-    if (cart == null || ((busy || failed) && cart.items.isEmpty())) {
-        TextButton(onClick = onRefresh, enabled = editingEnabled) { Text(appText(Res.string.cart_refresh)) }
-        return
-    }
-    if (cart.items.isEmpty()) {
-        SequoEmptyState(
-            visual = EmptyStateVisual.Cart,
-            title = appText(Res.string.empty_cart_title), detail = appText(Res.string.empty_cart_detail),
-            actionLabel = appText(Res.string.empty_explore), onAction = onBrowse,
-        )
-        return
-    }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onRefresh, enabled = editingEnabled) { Text(appText(Res.string.cart_refresh)) }
-        Spacer(Modifier.weight(1f))
-        if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+    val updating = busy || pendingLineIds.isNotEmpty()
+    val editingEnabled = !updating && !submitting && !applyingPromo
+    val cartAvailable = !failed && cart?.items?.isNotEmpty() == true && cart.items.all { it.available }
+    val step = if (cartAvailable) requestedStep else CheckoutStep.Cart
+    LaunchedEffect(cartAvailable) {
+        if (!cartAvailable) requestedStep = CheckoutStep.Cart
     }
 
-    for (line in cart.items) {
-        key(line.id) {
-            val rowEnabled = editingEnabled && line.id !in pendingLineIds
-            SequoCard {
-                Column(Modifier.padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Top) {
-                        Text(line.product.name, style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        val price = line.lineTotalCfa
-                        Text(if (line.available && price != null) formatCfa(price) else appText(Res.string.cart_item_unavailable),
-                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
-                            color = if (line.available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                    }
-                    if (line.id in failedLineIds) Text(appText(Res.string.cart_item_update_failed),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    line.negotiatedUnitPriceCfa?.let { Text(appText(Res.string.bargain_locked_price) + " · " + formatCfa(it)) }
-                    line.negotiatedPriceExpiresAt?.let { Text(appText(Res.string.bargain_expires) + " " + it) }
-                    if (!line.available && line.bargainingThreadId != null) Text(appText(Res.string.bargain_review_cart), color = MaterialTheme.colorScheme.error)
-                    val optionNames = line.selections.flatMap { selection ->
-                        val group = line.product.customizations.firstOrNull { it.id == selection.groupId }
-                        group?.options.orEmpty().filter { it.id in selection.optionIds }.map { it.displayLabel(requireNotNull(group)) }
-                    }
-                    val itemDescription = listOf(line.product.name, optionNames.joinToString()).filter { it.isNotBlank() }.joinToString(" · ")
-                    if (optionNames.isNotEmpty()) Text(optionNames.joinToString())
-                    if (line.product.customizations.any { it.type == "MEASURE" }) Text(appText(Res.string.selling_portion_hint),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .35f))) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { onQuantity(line.id, -1) },
-                                    enabled = rowEnabled && line.available && line.quantity > 1) {
-                                    Icon(Icons.Filled.Remove, appText(Res.string.polish_decrease_quantity) + " · " + itemDescription)
-                                }
-                                Box(Modifier.width(36.dp).height(48.dp), contentAlignment = Alignment.Center) {
-                                if (line.id in pendingLineIds) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                else Text(line.quantity.toString(), fontWeight = FontWeight.SemiBold)
-                            }
-                                IconButton(onClick = { onQuantity(line.id, 1) },
-                                    enabled = rowEnabled && line.available && line.quantity < 99) {
-                                    Icon(Icons.Filled.Add, appText(Res.string.polish_increase_quantity) + " · " + itemDescription)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { onRemove(line.id) }, enabled = rowEnabled,
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
-                            Text(appText(Res.string.cart_remove))
-                        }
-                    }
-                }
+    fun applyPromoCode() {
+        val code = promoCode.trim()
+        if (applyingPromo || !editingEnabled || code.isEmpty()) return
+        applyingPromo = true
+        promoResult = null
+        scope.launch {
+            try {
+                val result = onApplyPromoCode(code)
+                promoResult = result
+                if (result == CartPromoCodeResult.Applied) onRefresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                promoResult = CartPromoCodeResult.Failed
+            } finally {
+                applyingPromo = false
             }
         }
     }
 
-    CartAmount(appText(Res.string.basket_payment_items), cart.subtotalCfa)
-    if (cart.items.any { !it.available } || failed) {
-        Text(appText(Res.string.cart_review_unavailable), color = MaterialTheme.colorScheme.error)
-        Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
-            Text(appText(Res.string.cart_proceed))
+    if (cart == null || (cart.items.isEmpty() && cart.savedItems.isEmpty())) {
+        LaunchedEffect(Unit) { onProgressChanged(CheckoutStep.Cart, false) }
+        Column(
+            modifier.fillMaxSize().background(MaterialTheme.colorScheme.cartScreenBackground)
+                .verticalScroll(rememberScrollState()).padding(SequoDesign.ScreenGutter),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            when {
+                failed -> {
+                    CheckoutMessage(appText(Res.string.cart_load_failed), error = true)
+                    OutlinedButton(onClick = onRefresh, enabled = editingEnabled) {
+                        Text(appText(Res.string.cart_refresh))
+                    }
+                }
+                busy || cart == null -> {
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    CheckoutMessage(appText(Res.string.cart_loading))
+                    if (editingEnabled) OutlinedButton(onClick = onRefresh) { Text(appText(Res.string.cart_refresh)) }
+                }
+                else -> SequoEmptyState(
+                    visual = EmptyStateVisual.Cart,
+                    title = appText(Res.string.empty_cart_title),
+                    detail = appText(Res.string.empty_cart_detail),
+                    actionLabel = appText(Res.string.empty_explore),
+                    onAction = onBrowse,
+                )
+            }
         }
         return
     }
 
+    val checkoutOpen = step != CheckoutStep.Cart
     var addresses by remember { mutableStateOf<List<SavedDeliveryAddress>?>(null) }
     var addressesFailed by remember { mutableStateOf(false) }
     var addressId by remember { mutableStateOf<String?>(null) }
-    var addressRevision by remember { mutableStateOf(0) }
-    var addressEditor by remember { mutableStateOf(false) }
-    var editingAddress by remember { mutableStateOf<SavedDeliveryAddress?>(null) }
+    var addressRevision by remember { mutableIntStateOf(0) }
     var relayPickup by remember { mutableStateOf(false) }
-    var provider by remember { mutableStateOf("kkiapay") }
     var relayPointId by remember { mutableStateOf<String?>(null) }
-    var relayPoints by remember { mutableStateOf<List<dev.orestegabo.sequo.core.catalog.RelayDestination>?>(null) }
+    var relayPoints by remember { mutableStateOf<List<RelayDestination>?>(null) }
     var relaysFailed by remember { mutableStateOf(false) }
     var deliveryMode by remember { mutableStateOf<String?>(null) }
-    var modes by remember { mutableStateOf<List<dev.orestegabo.sequo.core.catalog.DeliveryModeOffer>>(emptyList()) }
+    var modes by remember { mutableStateOf<List<DeliveryModeOffer>>(emptyList()) }
     var loyalty by remember { mutableStateOf<LoyaltyBalance?>(null) }
     var redeemLoyaltyPoints by remember { mutableStateOf(false) }
+    var quoteRefresh by remember { mutableIntStateOf(0) }
     fun canUsePoints() = loyalty?.let { it.enabled && it.availablePoints > 0 } == true
     val canRedeem = canUsePoints()
     val usePoints = canRedeem && redeemLoyaltyPoints
-    var quote by remember(addressId, relayPointId, relayPickup, deliveryMode, usePoints) { mutableStateOf<CartQuote?>(null) }
-    var quoteFailed by remember(addressId, relayPointId, relayPickup, deliveryMode, usePoints) { mutableStateOf(false) }
-    LaunchedEffect(busy) {
-        if (busy) return@LaunchedEffect
+
+    LaunchedEffect(checkoutOpen, busy, quoteRefresh) {
+        if (!checkoutOpen || busy) return@LaunchedEffect
+        addressesFailed = false
         try {
             addresses = loadAddresses().filter { it.id.isNotBlank() }
-            addressesFailed = false
             addressId = addressId?.takeIf { id -> addresses.orEmpty().any { it.id == id } }
                 ?: addresses.orEmpty().firstOrNull()?.id
         } catch (cancelled: CancellationException) {
@@ -210,44 +190,56 @@ internal fun BasketContent(
             addressesFailed = true
         }
     }
+
     val relayCartProducts = cart.items.map { it.product.id }.toSet()
-    LaunchedEffect(busy, relayCartProducts) {
-        if (busy) return@LaunchedEffect
+    LaunchedEffect(checkoutOpen, busy, relayCartProducts, quoteRefresh) {
+        if (!checkoutOpen || busy) return@LaunchedEffect
         relaysFailed = false
         try {
             relayPoints = loadRelayPoints()
-            // Keep a chosen but now unavailable relay until the customer explicitly changes destination.
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { relayPoints = null; relaysFailed = true }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            relayPoints = null
+            relaysFailed = true
+        }
     }
-    var quoteRefresh by remember { mutableStateOf(0) }
-    LaunchedEffect(busy, quoteRefresh) {
-        if (busy) return@LaunchedEffect
-        loyalty = try { loadLoyalty() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { null }
+    LaunchedEffect(checkoutOpen, busy, quoteRefresh) {
+        if (!checkoutOpen || busy) return@LaunchedEffect
+        loyalty = try {
+            loadLoyalty()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
     }
-    var quotedCart by remember(addressId, addressRevision, relayPointId, relayPickup, deliveryMode, usePoints) { mutableStateOf<CartSnapshot?>(null) }
-    var reviewedDeliveryMode by remember { mutableStateOf<String?>(null) }
+
+    var quote by remember(cart.items, addressId, addressRevision, relayPointId, relayPickup, deliveryMode, usePoints, quoteRefresh) {
+        mutableStateOf<CartQuote?>(null)
+    }
+    var quoteFailed by remember(addressId, relayPointId, relayPickup, deliveryMode, usePoints, quoteRefresh) {
+        mutableStateOf(false)
+    }
     var quoteLoading by remember { mutableStateOf(false) }
-    val updating = busy || pendingLineIds.isNotEmpty()
-    val quoteCurrent = quote != null && quotedCart == cart && !updating && !quoteLoading && !quoteFailed
-    LaunchedEffect(cart, addressId, addressRevision, relayPointId, relayPickup, deliveryMode, relayPoints, relaysFailed, updating, quoteRefresh, usePoints) {
-        if (updating || (relayPickup && relayPointId == null)) return@LaunchedEffect
+    val selectedRelayAvailable = !relayPickup || (!relaysFailed && relayPoints.orEmpty().any { it.id == relayPointId })
+    LaunchedEffect(
+        checkoutOpen, cart.items, addressId, addressRevision, relayPointId, relayPickup, deliveryMode,
+        selectedRelayAvailable, updating, quoteRefresh, usePoints,
+    ) {
+        if (!checkoutOpen || updating || (relayPickup && relayPointId == null)) return@LaunchedEffect
         val selected = addressId ?: return@LaunchedEffect
-        if (relayPointId != null && (relaysFailed || relayPoints.orEmpty().none { it.id == relayPointId })) {
+        if (!selectedRelayAvailable) {
             quoteFailed = true
             return@LaunchedEffect
         }
+        quote = null
         quoteLoading = true
         quoteFailed = false
         try {
-            val requestedMode = deliveryMode
-            val refreshed = loadQuote(selected, relayPointId, requestedMode, usePoints)
+            val refreshed = loadQuote(selected, relayPointId, deliveryMode, usePoints)
             if (refreshed.testOrderAvailable) redeemLoyaltyPoints = false
-            reviewedDeliveryMode = requestedMode
             quote = refreshed
-            quotedCart = cart
             modes = refreshed.availableDeliveryModes
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -257,177 +249,13 @@ internal fun BasketContent(
             quoteLoading = false
         }
     }
-    Text(appText(Res.string.cart_relay_title), style = MaterialTheme.typography.titleMedium)
-    PrimaryTabRow(selectedTabIndex = if (relayPickup) 1 else 0) {
-        Tab(selected = !relayPickup, enabled = editingEnabled,
-            text = { Text(appText(Res.string.cart_your_address)) },
-            icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-            onClick = { relayPickup = false; relayPointId = null; deliveryMode = null; checkoutError = null })
-        Tab(selected = relayPickup, enabled = editingEnabled,
-            text = { Text(appText(Res.string.basket_delivery_relay)) },
-            icon = { Icon(Icons.Filled.Storefront, contentDescription = null) },
-            onClick = { relayPickup = true; deliveryMode = null; checkoutError = null })
+    val currentQuote = quote?.takeIf {
+        !updating && !quoteLoading && !quoteFailed && !addressesFailed && selectedRelayAvailable &&
+            addresses.orEmpty().any { address -> address.id == addressId } &&
+            it.addressId == addressId && it.relayPointId == relayPointId &&
+            relayPickup == (it.fulfillmentMode == "RELAY") && it.redeemLoyaltyPoints == usePoints
     }
-    if (relayPickup) {
-        Text(appText(Res.string.cart_choose_relay), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (relaysFailed) Text(appText(Res.string.cart_load_failed), color = MaterialTheme.colorScheme.error)
-        else if (relayPoints == null) Text(appText(Res.string.cart_loading))
-        else if (relayPoints.orEmpty().isEmpty()) Text(appText(Res.string.cart_relay_unavailable))
-        for (relay in relayPoints.orEmpty()) {
-            OutlinedCard(onClick = { relayPointId = relay.id; deliveryMode = null; checkoutError = null },
-                enabled = editingEnabled, modifier = Modifier.fillMaxWidth(),
-                border = BorderStroke(1.dp, if (relayPointId == relay.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RadioButton(selected = relayPointId == relay.id, onClick = null)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(relay.name, style = MaterialTheme.typography.titleSmall)
-                        Text(listOfNotNull(relay.neighborhood, relay.city, relay.landmark).joinToString(", "),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-    }
-    Text(appText(if (!relayPickup) Res.string.cart_your_address else Res.string.cart_relay_contact), style = MaterialTheme.typography.titleMedium)
-    when {
-        addressesFailed -> Text(appText(Res.string.cart_load_failed), color = MaterialTheme.colorScheme.error)
-        addresses == null -> Text(appText(Res.string.cart_loading))
-    }
-    OutlinedButton(onClick = { editingAddress = null; addressEditor = true }, enabled = editingEnabled) {
-        Icon(Icons.Filled.AddLocationAlt, contentDescription = null); Spacer(Modifier.width(8.dp))
-        Text(appText(Res.string.cart_add_address))
-    }
-    if (addressEditor) DeliveryAddressEditor(editingAddress, onDismiss = { addressEditor = false }) { id, request ->
-        val saved = saveAddress(id, request)
-        addresses = addresses.orEmpty().filterNot { it.id == saved.id } + saved
-        addressesFailed = false
-        addressId = saved.id
-        addressRevision++
-        deliveryMode = null
-        checkoutError = null
-        addressEditor = false
-    }
-    for (address in addresses.orEmpty()) {
-        OutlinedCard(onClick = { addressId = address.id; deliveryMode = null; checkoutError = null },
-            enabled = editingEnabled, modifier = Modifier.fillMaxWidth(),
-            border = BorderStroke(1.dp, if (addressId == address.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RadioButton(selected = address.id == addressId, onClick = null)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(address.label, style = MaterialTheme.typography.titleSmall)
-                    Text(listOfNotNull(address.streetHint, address.area, address.city).filter { it.isNotBlank() }.joinToString(", "),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = { editingAddress = address; addressEditor = true }, enabled = editingEnabled) {
-                    Icon(Icons.Filled.Edit, appText(Res.string.cart_edit_address) + " · " + address.label)
-                }
-            }
-        }
-    }
-    if (modes.isNotEmpty()) {
-        Text(appText(Res.string.delivery_mode_title), style = MaterialTheme.typography.titleMedium)
-        for (mode in modes) Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = (deliveryMode ?: quote?.deliveryOption?.id) == mode.id, enabled = editingEnabled,
-                onClick = { deliveryMode = mode.id; checkoutError = null })
-            Column {
-                Text(appText(deliveryModeName(mode.id)))
-                Text("${mode.etaMinMinutes}–${mode.etaMaxMinutes} min · ${formatCfa(mode.deliveryFeeCfa)}")
-            }
-        }
-    } else if (quote != null) Text(appText(Res.string.delivery_eta_unavailable))
-    if (quoteFailed && deliveryMode != null) TextButton(onClick = { deliveryMode = null; quoteRefresh++ }, enabled = editingEnabled) {
-        Text(appText(Res.string.cart_refresh))
-    }
-    if (canRedeem && quote?.testOrderAvailable != true) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .toggleable(value = redeemLoyaltyPoints, enabled = editingEnabled, role = Role.Checkbox,
-                    onValueChange = { redeemLoyaltyPoints = it; checkoutError = null }),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Checkbox(checked = redeemLoyaltyPoints, onCheckedChange = null, enabled = editingEnabled)
-            Text(appText(Res.string.benefits_use_points))
-        }
-    }
-    quote?.let {
-        SequoCard {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CartAmount(appText(Res.string.basket_payment_items), it.productTotalCfa)
-                CartAmount(appText(Res.string.cart_options), it.optionTotalCfa)
-                CartAmount(appText(Res.string.cart_service_fee), it.serviceFeeCfa)
-                it.deliveryOption?.scheduledPricing?.let { charges ->
-                    if (charges.weightFeeCfa > 0 || charges.specialItems.isNotEmpty()) {
-                        if (charges.distanceFeeCfa > 0) CartAmount(appText(Res.string.benefits_distance_fee), charges.distanceFeeCfa)
-                        if (charges.weightFeeCfa > 0) CartAmount(appText(Res.string.benefits_weight_fee), charges.weightFeeCfa)
-                        if (charges.specialItems.isNotEmpty()) Text(appText(Res.string.benefits_special_delivery), style = MaterialTheme.typography.labelMedium)
-                        for (charge in charges.specialItems) {
-                            val name = cart.items.firstOrNull { line -> line.id == charge.cartItemId }?.product?.name
-                                ?: appText(Res.string.benefits_special_item_fee)
-                            CartAmount("${charge.quantity} × $name", charge.quantity * charge.unitFeeCfa)
-                        }
-                    }
-                }
-                val hasDeliveryBenefits = it.subscriptionDiscountCfa > 0 || it.loyaltyDiscountCfa > 0 ||
-                    it.referralCreditAppliedCfa > 0 || it.loyaltyPointsApplied > 0
-                if (hasDeliveryBenefits) {
-                    CartAmount(appText(Res.string.benefits_delivery_base), it.deliveryBaseFeeCfa ?: it.deliveryFeeCfa)
-                    if (it.subscriptionDiscountCfa > 0) CartAmount(appText(Res.string.benefits_subscription_discount), -it.subscriptionDiscountCfa)
-                    if (it.loyaltyDiscountCfa > 0) CartAmount(appText(Res.string.benefits_loyalty_discount), -it.loyaltyDiscountCfa)
-                    if (it.referralCreditAppliedCfa > 0) CartAmount(appText(Res.string.benefits_referral_credit), -it.referralCreditAppliedCfa)
-                }
-                if (usePoints) Text(appText(
-                    if (it.loyaltyPointsApplied > 0) Res.string.benefits_points_applied else Res.string.benefits_no_points_applied
-                ), style = MaterialTheme.typography.bodySmall)
-                CartAmount(appText(if (hasDeliveryBenefits) Res.string.benefits_delivery_final else Res.string.basket_delivery), it.deliveryFeeCfa)
-                if (it.welcomeCreditAppliedCfa > 0) CartAmount(appText(Res.string.benefits_welcome_credit), -it.welcomeCreditAppliedCfa)
-                if (it.welcomeCreditPending) Text(appText(Res.string.benefits_welcome_pending), style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .4f))
-                CartAmount(appText(Res.string.basket_payment_total), it.totalCfa, strong = true)
-            }
-        }
-        val reviewedQuote = it
-        if (reviewedQuote.welcomeCreditPending) TextButton(onClick = onOpenOrders, enabled = editingEnabled) {
-            Text(appText(Res.string.checkout_view_orders))
-        }
-        if (dev.orestegabo.sequo.core.network.NetworkConfig.Environment == "DEMO") {
-            Text("DEMO · No charge. After submitting, open Orders to simulate payment and delivery.", color=MaterialTheme.colorScheme.primary, style=MaterialTheme.typography.bodyMedium)
-        }
-        val kkiapay = providers?.firstOrNull { it.providerId == "kkiapay" }
-        val paymentReady = kkiapay?.paymentAvailable == true && kkiapay.sandbox == reviewedQuote.testOrderAvailable
-        LaunchedEffect(reviewedQuote.testOrderAvailable) {
-            provider = if (reviewedQuote.testOrderAvailable) "yas_togo" else "kkiapay"
-        }
-        val choices = if (reviewedQuote.testOrderAvailable) listOf("yas_togo", "kkiapay") else listOf("kkiapay")
-        for (id in choices) {
-            val manualTest = id == "yas_togo"
-            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, if (provider == id) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .35f))) {
-                Row(Modifier.fillMaxWidth().selectable(selected = provider == id, enabled = editingEnabled,
-                    role = Role.RadioButton, onClick = { provider = id }).padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    RadioButton(selected = provider == id, onClick = null, enabled = editingEnabled)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(appText(if (manualTest) Res.string.payment_test_manual else Res.string.payment_togo_methods),
-                            style = MaterialTheme.typography.titleSmall)
-                        Text(appText(when {
-                            manualTest -> Res.string.payment_test_manual_detail
-                            providersFailed -> Res.string.checkout_provider_status_failed
-                            providers == null -> Res.string.cart_loading
-                            paymentReady && reviewedQuote.testOrderAvailable -> Res.string.payment_sandbox_detail
-                            paymentReady -> Res.string.payment_kkiapay_detail
-                            else -> Res.string.payment_unavailable
-                        }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-    }
-    val nextStep = when {
+    val deliveryMessage = when {
         addressesFailed -> Res.string.cart_load_failed
         addresses == null -> Res.string.cart_loading
         addresses.orEmpty().isEmpty() -> Res.string.cart_no_addresses
@@ -435,72 +263,599 @@ internal fun BasketContent(
         relayPickup && relaysFailed -> Res.string.cart_load_failed
         relayPickup && relayPointId == null -> Res.string.cart_choose_relay
         quoteFailed -> Res.string.cart_quote_failed
-        !quoteCurrent -> Res.string.cart_updating_totals
+        currentQuote == null -> Res.string.cart_updating_totals
         else -> null
     }
-    nextStep?.let { Text(appText(it), style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    if (quoteFailed || addressesFailed || relaysFailed) TextButton(onClick = onRefresh, enabled = editingEnabled) {
-        Text(appText(Res.string.cart_refresh))
+
+    var providers by remember { mutableStateOf<List<CheckoutProvider>?>(null) }
+    var providersFailed by remember { mutableStateOf(false) }
+    var providerRefresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(checkoutOpen, providerRefresh) {
+        if (!checkoutOpen) return@LaunchedEffect
+        providers = null
+        providersFailed = false
+        try {
+            providers = loadPaymentProviders()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            providersFailed = true
+        }
     }
-    Button(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(16.dp),
-        enabled = editingEnabled && quoteCurrent && nextStep == null && quote?.welcomeCreditPending != true && (
-            (quote?.testOrderAvailable == true && provider == "yas_togo") ||
-            providers?.any { it.providerId == "kkiapay" && it.paymentAvailable && it.sandbox == quote?.testOrderAvailable } == true),
-        onClick = {
-            val reviewedQuote = quote ?: return@Button
-            val selectedRedemption = canUsePoints() && redeemLoyaltyPoints
-            if (submitting || reviewedDeliveryMode != deliveryMode || reviewedQuote.redeemLoyaltyPoints != selectedRedemption ||
-                reviewedQuote.addressId != addressId || reviewedQuote.relayPointId != relayPointId ||
-                relayPickup != (reviewedQuote.fulfillmentMode == "RELAY")
-            ) return@Button
-            submitting = true
-            checkoutError = null
-            scope.launch {
-                try {
-                    submitCheckout(reviewedQuote, provider)
-                    onOpenOrders()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: SequoApiException) {
-                    when (error.statusCode) {
-                        409 -> {
-                            checkoutError = CheckoutError.PriceChanged
-                            quote = null
-                            quoteRefresh++
-                            onRefresh()
-                        }
-                        422 -> checkoutError = CheckoutError.Rejected
-                        else -> checkoutError = CheckoutError.SubmitFailed
+    val testOrder = currentQuote?.testOrderAvailable == true
+    var testProvider by remember { mutableStateOf("yas_togo") }
+    val selectedProvider = if (testOrder) testProvider else "kkiapay"
+    val walletReady = providers.orEmpty().any { it.providerId == "kkiapay" && it.paymentAvailable && it.sandbox == testOrder }
+    val providerReady = if (selectedProvider == "yas_togo") testOrder else walletReady
+
+    fun resetDeliveryMode() {
+        deliveryMode = null
+        modes = emptyList()
+        checkoutError = null
+    }
+
+    fun goBack() {
+        if (submitting) return
+        requestedStep = if (step == CheckoutStep.Payment) CheckoutStep.Delivery else CheckoutStep.Cart
+        checkoutError = null
+    }
+
+    fun retryQuote() {
+        if (quoteFailed) deliveryMode = null
+        quote = null
+        quoteRefresh++
+        onRefresh()
+    }
+
+    fun placeOrder() {
+        if (submitting || requestedStep != CheckoutStep.Payment) return
+        val reviewedQuote = currentQuote ?: return
+        val provider = if (reviewedQuote.testOrderAvailable) testProvider else "kkiapay"
+        if (!editingEnabled || (provider == "kkiapay" && !walletReady) || deliveryMessage != null ||
+            reviewedQuote.welcomeCreditPending || reviewedQuote.addressId != addressId ||
+            reviewedQuote.relayPointId != relayPointId ||
+            reviewedQuote.redeemLoyaltyPoints != (canUsePoints() && redeemLoyaltyPoints) ||
+            relayPickup != (reviewedQuote.fulfillmentMode == "RELAY")
+        ) return
+        submitting = true
+        checkoutError = null
+        scope.launch {
+            try {
+                submitCheckout(reviewedQuote, provider)
+                onOpenOrders()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: SequoApiException) {
+                when (error.statusCode) {
+                    409 -> {
+                        checkoutError = CheckoutError.PriceChanged
+                        retryQuote()
                     }
-                } catch (_: Exception) {
-                    checkoutError = CheckoutError.SubmitFailed
-                } finally {
-                    submitting = false
+                    422 -> checkoutError = CheckoutError.Rejected
+                    else -> checkoutError = CheckoutError.SubmitFailed
+                }
+            } catch (_: Exception) {
+                checkoutError = CheckoutError.SubmitFailed
+            } finally {
+                submitting = false
+            }
+        }
+    }
+
+    PlatformBackHandler(enabled = checkoutOpen && allowSystemBack, onBack = ::goBack)
+    val labels = checkoutStepLabels()
+    val description = step.progressDescription(labels)
+    val detailsById = remember(catalog) {
+        catalog?.products.orEmpty().mapNotNull { record ->
+            record.shop?.let { record.product.id to SequoProductListing(it, record.product) }
+        }.toMap()
+    }
+    val lineContent: @Composable (CartLine, Boolean) -> Unit = { line, saved ->
+        CartLineCard(
+            line = line,
+            listing = detailsById[line.product.id],
+            enabled = editingEnabled,
+            pending = line.id in pendingLineIds,
+            updateFailed = line.id in failedLineIds,
+            savedForLater = saved,
+            onQuantity = { delta -> onQuantity(line.id, delta) },
+            onRemove = { onRemove(line.id) },
+            onSetAside = { onSetAside(line.id, !saved) },
+        )
+    }
+
+    val stepScroll = key(step) { rememberLazyListState() }
+    val progressGapPx = with(LocalDensity.current) { CheckoutProgressGap.roundToPx() }
+    val compactProgress by remember(stepScroll, progressGapPx) {
+        derivedStateOf {
+            val layout = stepScroll.layoutInfo
+            val progress = layout.visibleItemsInfo.firstOrNull { it.index == 0 }
+            if (progress == null) stepScroll.firstVisibleItemIndex > 0
+            else progress.offset + progress.size - progressGapPx <= layout.viewportStartOffset
+        }
+    }
+    LaunchedEffect(step, compactProgress) { onProgressChanged(step, compactProgress) }
+
+    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.cartScreenBackground)) {
+        PullToRefreshBox(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            isRefreshing = step == CheckoutStep.Cart && busy && pendingLineIds.isEmpty(),
+            onRefresh = onRefresh,
+            enabled = step == CheckoutStep.Cart && editingEnabled,
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = stepScroll,
+                contentPadding = PaddingValues(
+                    start = SequoDesign.ScreenGutter, end = SequoDesign.ScreenGutter, top = 8.dp, bottom = 14.dp,
+                ),
+            ) {
+                item(key = "checkout-progress") {
+                    CheckoutProgress(
+                        currentStep = step,
+                        labels = labels,
+                        stepDescription = description,
+                        modifier = Modifier.padding(bottom = CheckoutProgressGap),
+                    )
+                }
+                when (step) {
+                    CheckoutStep.Cart -> {
+                        item {
+                            val refresh = appText(Res.string.cart_refresh)
+                            Column(
+                                Modifier.fillMaxWidth().padding(bottom = 12.dp).semantics {
+                                    if (editingEnabled) customActions = listOf(CustomAccessibilityAction(refresh) { onRefresh(); true })
+                                },
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                CheckoutHeading(appText(Res.string.cart_your_items), compact = true)
+                                Text(cartCountLabel(cart.totalItems), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (failed || !cartAvailable) item {
+                            val message = when {
+                                failed -> Res.string.cart_load_failed
+                                cart.items.isEmpty() -> Res.string.cart_saved_only
+                                else -> Res.string.cart_review_unavailable
+                            }
+                            Column(Modifier.padding(bottom = 8.dp)) {
+                                CheckoutMessage(appText(message), error = failed || cart.items.isNotEmpty())
+                                if (failed) TextButton(onClick = onRefresh, enabled = editingEnabled) {
+                                    Text(appText(Res.string.cart_refresh))
+                                }
+                            }
+                        }
+                        cartLineItems(cart.items, savedForLater = false, content = lineContent)
+                        if (cart.items.isNotEmpty()) item {
+                            Box(Modifier.padding(top = 10.dp)) {
+                                CartPromoCodeCard(
+                                    code = promoCode,
+                                    result = promoResult,
+                                    enabled = editingEnabled,
+                                    applying = applyingPromo,
+                                    onCodeChange = { promoCode = it.take(64); promoResult = null },
+                                    onApply = ::applyPromoCode,
+                                )
+                            }
+                        }
+                        if (cart.savedItems.isNotEmpty()) {
+                            item {
+                                Box(Modifier.padding(top = 20.dp, bottom = 8.dp)) {
+                                    CheckoutHeading(
+                                        appText(Res.string.cart_saved_section),
+                                        count = cartCountLabel(cart.savedItems.sumOf { it.quantity }),
+                                        compact = true,
+                                    )
+                                }
+                            }
+                            cartLineItems(cart.savedItems, savedForLater = true, content = lineContent)
+                        }
+                    }
+                    CheckoutStep.Delivery -> item {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CheckoutDeliveryContent(
+                                addresses = addresses,
+                                addressesFailed = addressesFailed,
+                                addressId = addressId,
+                                relayPickup = relayPickup,
+                                relayPoints = relayPoints,
+                                relaysFailed = relaysFailed,
+                                relayPointId = relayPointId,
+                                modes = modes,
+                                selectedModeId = deliveryMode ?: currentQuote?.deliveryOption?.id,
+                                quoteAvailable = currentQuote != null,
+                                enabled = editingEnabled,
+                                onFulfillmentChanged = { pickup ->
+                                    if (relayPickup != pickup) {
+                                        relayPickup = pickup
+                                        if (!pickup) relayPointId = null
+                                        resetDeliveryMode()
+                                    }
+                                },
+                                onAddressSelected = { id ->
+                                    if (addressId != id) {
+                                        addressId = id
+                                        resetDeliveryMode()
+                                    }
+                                },
+                                onRelaySelected = { id ->
+                                    if (relayPointId != id) {
+                                        relayPointId = id
+                                        resetDeliveryMode()
+                                    }
+                                },
+                                onModeSelected = { id ->
+                                    deliveryMode = id
+                                    checkoutError = null
+                                },
+                                saveAddress = saveAddress,
+                                onAddressSaved = { saved ->
+                                    addresses = addresses.orEmpty().filterNot { it.id == saved.id } + saved
+                                    addressesFailed = false
+                                    addressId = saved.id
+                                    addressRevision++
+                                    resetDeliveryMode()
+                                },
+                            )
+                            if (canRedeem && quote?.testOrderAvailable != true) {
+                                SequoPanel {
+                                    Row(
+                                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                            .toggleable(
+                                                value = redeemLoyaltyPoints,
+                                                enabled = editingEnabled,
+                                                role = Role.Checkbox,
+                                                onValueChange = { redeemLoyaltyPoints = it; checkoutError = null },
+                                            ).padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Checkbox(checked = redeemLoyaltyPoints, onCheckedChange = null, enabled = editingEnabled)
+                                        Text(appText(Res.string.benefits_use_points))
+                                    }
+                                }
+                            }
+                            if (deliveryMessage == Res.string.cart_updating_totals || deliveryMessage == Res.string.cart_quote_failed) {
+                                CheckoutMessage(appText(deliveryMessage), error = quoteFailed)
+                            }
+                            if (quoteFailed || addressesFailed || (relayPickup && relaysFailed)) {
+                                TextButton(onClick = ::retryQuote, enabled = editingEnabled) { Text(appText(Res.string.cart_refresh)) }
+                            }
+                        }
+                    }
+                    CheckoutStep.Payment -> item {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            checkoutError?.let { error ->
+                                CheckoutMessage(appText(error.message), error = true)
+                                if (error != CheckoutError.PriceChanged) {
+                                    TextButton(onClick = onOpenOrders, enabled = !submitting) {
+                                        Text(appText(Res.string.checkout_view_orders))
+                                    }
+                                }
+                            }
+                            if (currentQuote == null) {
+                                if (deliveryMessage != null) CheckoutMessage(appText(deliveryMessage), error = quoteFailed)
+                                if (quoteFailed || addressesFailed || (relayPickup && relaysFailed)) {
+                                    TextButton(onClick = ::retryQuote, enabled = editingEnabled) { Text(appText(Res.string.cart_refresh)) }
+                                }
+                            } else {
+                                CheckoutHeading(appText(Res.string.cart_order_summary))
+                                val destination = if (relayPickup) relayPoints.orEmpty().firstOrNull { it.id == relayPointId }?.name
+                                else addresses.orEmpty().firstOrNull { it.id == addressId }?.label
+                                CheckoutOrderSummary(currentQuote, cart, usePoints, destination)
+                                if (currentQuote.welcomeCreditPending) {
+                                    TextButton(onClick = onOpenOrders, enabled = editingEnabled) {
+                                        Text(appText(Res.string.checkout_view_orders))
+                                    }
+                                }
+                                if (NetworkConfig.Environment == "DEMO") {
+                                    CheckoutMessage(appText(Res.string.cart_demo_payment))
+                                }
+                                CheckoutHeading(appText(Res.string.basket_payment_section_title))
+                                CheckoutPaymentOptions(
+                                    testOrder = testOrder,
+                                    provider = selectedProvider,
+                                    providersLoading = providers == null && !providersFailed,
+                                    providersFailed = providersFailed,
+                                    walletReady = walletReady,
+                                    enabled = editingEnabled,
+                                    onProviderSelected = { if (testOrder) testProvider = it },
+                                )
+                                if (providersFailed) {
+                                    TextButton(onClick = { providerRefresh++ }, enabled = editingEnabled) { Text(appText(Res.string.cart_refresh)) }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        },
-    ) {
-        Text(appText(if (submitting) Res.string.checkout_submitting else if (quote?.testOrderAvailable == true) Res.string.cart_test_proceed else Res.string.cart_proceed))
+        }
+        val actionLabel = when (step) {
+            CheckoutStep.Cart -> appText(Res.string.cart_continue_delivery) + " • " + formatCfa(cart.subtotalCfa)
+            CheckoutStep.Delivery -> appText(Res.string.cart_continue_payment)
+            CheckoutStep.Payment -> appText(when {
+                submitting -> Res.string.checkout_submitting
+                testOrder -> Res.string.cart_test_proceed
+                else -> Res.string.cart_continue_wallet
+            })
+        }
+        if (cart.items.isNotEmpty() || checkoutOpen) CheckoutActionDock(
+            amount = if (step == CheckoutStep.Cart) cart.subtotalCfa else currentQuote?.totalCfa,
+            step = step,
+            actionLabel = actionLabel,
+            enabled = editingEnabled && when (step) {
+                CheckoutStep.Cart -> cartAvailable
+                CheckoutStep.Delivery -> deliveryMessage == null
+                CheckoutStep.Payment -> currentQuote != null && providerReady && !currentQuote.welcomeCreditPending && deliveryMessage == null
+            },
+            submitting = submitting,
+            onBack = if (checkoutOpen) ::goBack else null,
+            onNext = {
+                if (editingEnabled) when (step) {
+                    CheckoutStep.Cart -> if (cartAvailable) requestedStep = CheckoutStep.Delivery
+                    CheckoutStep.Delivery -> if (deliveryMessage == null) requestedStep = CheckoutStep.Payment
+                    CheckoutStep.Payment -> placeOrder()
+                }
+            },
+        )
     }
-    checkoutError?.let { error ->
-        Text(appText(when (error) {
-            CheckoutError.PriceChanged -> Res.string.checkout_price_changed
-            CheckoutError.Rejected -> Res.string.checkout_rejected
-            CheckoutError.SubmitFailed -> Res.string.checkout_submit_failed
-        }), color = MaterialTheme.colorScheme.error)
-        if (error != CheckoutError.PriceChanged) {
-            TextButton(onClick = onOpenOrders) { Text(appText(Res.string.checkout_view_orders)) }
+}
+
+private fun LazyListScope.cartLineItems(
+    lines: List<CartLine>,
+    savedForLater: Boolean,
+    content: @Composable (CartLine, Boolean) -> Unit,
+) {
+    items(lines, key = { it.id }, contentType = { "cart-line" }) { line ->
+        val colors = MaterialTheme.colorScheme
+        Surface(
+            modifier = Modifier.animateItem().fillMaxWidth().padding(bottom = 10.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.62f)),
+            shadowElevation = if (savedForLater) 0.dp else 2.dp,
+        ) {
+            content(line, savedForLater)
         }
     }
 }
 
-private enum class CheckoutError { PriceChanged, Rejected, SubmitFailed }
+@Composable
+private fun cartCountLabel(count: Int): String =
+    appText(if (count == 1) Res.string.cart_item_count_one else Res.string.cart_item_count)
+        .replace("%1\$d", count.toString())
+
+@Composable
+private fun CheckoutHeading(text: String, count: String? = null, compact: Boolean = false) {
+    val countColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(
+        text = buildAnnotatedString {
+            append(text)
+            if (count != null) withStyle(SpanStyle(color = countColor, fontWeight = FontWeight.Normal)) {
+                append(" ($count)")
+            }
+        },
+        modifier = Modifier.semantics { heading() },
+        style = if (compact) MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp)
+            else MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+    )
+}
+
+@Composable
+private fun CheckoutMessage(text: String, error: Boolean = false) {
+    Text(
+        text = text,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun CheckoutActionDock(
+    amount: Int?,
+    step: CheckoutStep,
+    actionLabel: String,
+    enabled: Boolean,
+    submitting: Boolean,
+    onBack: (() -> Unit)?,
+    onNext: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val cartSummary = step == CheckoutStep.Cart
+    Surface(
+        color = colors.surface,
+        shape = if (cartSummary) RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp) else RectangleShape,
+        shadowElevation = if (cartSummary) 3.dp else 0.dp,
+    ) {
+        Column {
+            if (!cartSummary) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                if (amount != null) {
+                    if (cartSummary) CheckoutCartSummary(amount)
+                    else CartAmount(appText(Res.string.basket_payment_total), amount, strong = true)
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onBack != null) {
+                        OutlinedIconButton(
+                            onClick = onBack,
+                            enabled = !submitting,
+                            modifier = Modifier.size(48.dp),
+                            shape = SequoDesign.ControlShape,
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, appText(Res.string.cd_back))
+                        }
+                    }
+                    Button(
+                        onClick = onNext,
+                        enabled = enabled,
+                        shape = if (cartSummary) RoundedCornerShape(11.dp) else SequoDesign.ControlShape,
+                        modifier = Modifier.weight(1f).heightIn(min = if (cartSummary) 48.dp else 52.dp),
+                    ) {
+                        Text(
+                            actionLabel,
+                            modifier = Modifier.weight(1f, fill = !cartSummary),
+                            textAlign = if (cartSummary) TextAlign.Center else TextAlign.Start,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        if (submitting) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CheckoutCartSummary(subtotal: Int) {
+    val colors = MaterialTheme.colorScheme
+    val amount = formatCfa(subtotal)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        CheckoutSummaryRow(appText(Res.string.cart_items_subtotal), amount, monetary = true)
+        CheckoutSummaryRow(appText(Res.string.cart_summary_delivery), appText(Res.string.cart_delivery_fee_next))
+        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+        CheckoutSummaryRow(appText(Res.string.cart_summary_total), amount, monetary = true, strong = true)
+    }
+}
+
+@Composable
+private fun CheckoutSummaryRow(label: String, value: String, monetary: Boolean = false, strong: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val style = if (strong) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall
+    val weight = if (strong) FontWeight.Bold else FontWeight.Normal
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = style, fontWeight = weight,
+            color = if (strong) colors.onSurface else colors.onSurfaceVariant)
+        Text(value, Modifier.weight(1f), color = if (monetary) colors.primary else colors.onSurfaceVariant,
+            style = style, fontWeight = if (monetary && !strong) FontWeight.SemiBold else weight, textAlign = TextAlign.End)
+    }
+}
+
+@Composable
+private fun CheckoutPaymentOptions(
+    testOrder: Boolean,
+    provider: String,
+    providersLoading: Boolean,
+    providersFailed: Boolean,
+    walletReady: Boolean,
+    enabled: Boolean,
+    onProviderSelected: (String) -> Unit,
+) {
+    val choices = if (testOrder) listOf("yas_togo", "kkiapay") else listOf("kkiapay")
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (id in choices) {
+            val manualTest = id == "yas_togo"
+            val selected = provider == id
+            Surface(
+                shape = SequoDesign.CardShape,
+                color = if (selected) colors.surfaceContainerLow else colors.surface,
+                border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.6f)),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .selectable(
+                            selected = selected,
+                            enabled = enabled && (manualTest || walletReady),
+                            role = Role.RadioButton,
+                            onClick = { onProviderSelected(id) },
+                        ).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RadioButton(selected = selected, onClick = null, enabled = enabled && (manualTest || walletReady))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            appText(if (manualTest) Res.string.payment_test_manual else Res.string.payment_togo_methods),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            appText(when {
+                                manualTest -> Res.string.payment_test_manual_detail
+                                providersFailed -> Res.string.checkout_provider_status_failed
+                                providersLoading -> Res.string.cart_loading
+                                walletReady && testOrder -> Res.string.payment_sandbox_detail
+                                walletReady -> Res.string.payment_kkiapay_detail
+                                else -> Res.string.payment_unavailable
+                            }),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CheckoutOrderSummary(quote: CartQuote, cart: CartSnapshot, usePoints: Boolean, destination: String?) {
+    SequoPanel {
+        Column(Modifier.padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!destination.isNullOrBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(appText(Res.string.cart_relay_title), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(destination, style = MaterialTheme.typography.titleSmall)
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            }
+            CartAmount(appText(Res.string.basket_payment_items), quote.productTotalCfa)
+            if (quote.optionTotalCfa != 0) CartAmount(appText(Res.string.cart_options), quote.optionTotalCfa)
+            if (quote.serviceFeeCfa != 0) CartAmount(appText(Res.string.cart_service_fee), quote.serviceFeeCfa)
+            quote.deliveryOption?.scheduledPricing?.let { charges ->
+                if (charges.weightFeeCfa > 0 || charges.specialItems.isNotEmpty()) {
+                    if (charges.distanceFeeCfa > 0) CartAmount(appText(Res.string.benefits_distance_fee), charges.distanceFeeCfa)
+                    if (charges.weightFeeCfa > 0) CartAmount(appText(Res.string.benefits_weight_fee), charges.weightFeeCfa)
+                    if (charges.specialItems.isNotEmpty()) Text(appText(Res.string.benefits_special_delivery), style = MaterialTheme.typography.labelMedium)
+                    for (charge in charges.specialItems) {
+                        val name = cart.items.firstOrNull { line -> line.id == charge.cartItemId }?.product?.name
+                            ?: appText(Res.string.benefits_special_item_fee)
+                        CartAmount("${charge.quantity} × $name", charge.quantity * charge.unitFeeCfa)
+                    }
+                }
+            }
+            val hasDeliveryBenefits = quote.subscriptionDiscountCfa > 0 || quote.loyaltyDiscountCfa > 0 ||
+                quote.referralCreditAppliedCfa > 0 || quote.loyaltyPointsApplied > 0
+            if (hasDeliveryBenefits) {
+                CartAmount(appText(Res.string.benefits_delivery_base), quote.deliveryBaseFeeCfa ?: quote.deliveryFeeCfa)
+                if (quote.subscriptionDiscountCfa > 0) CartAmount(appText(Res.string.benefits_subscription_discount), -quote.subscriptionDiscountCfa)
+                if (quote.loyaltyDiscountCfa > 0) CartAmount(appText(Res.string.benefits_loyalty_discount), -quote.loyaltyDiscountCfa)
+                if (quote.referralCreditAppliedCfa > 0) CartAmount(appText(Res.string.benefits_referral_credit), -quote.referralCreditAppliedCfa)
+            }
+            if (usePoints) Text(appText(
+                if (quote.loyaltyPointsApplied > 0) Res.string.benefits_points_applied else Res.string.benefits_no_points_applied
+            ), style = MaterialTheme.typography.bodySmall)
+            CartAmount(appText(if (hasDeliveryBenefits) Res.string.benefits_delivery_final else Res.string.basket_delivery), quote.deliveryFeeCfa)
+            if (quote.welcomeCreditAppliedCfa > 0) CartAmount(appText(Res.string.benefits_welcome_credit), -quote.welcomeCreditAppliedCfa)
+            if (quote.welcomeCreditPending) Text(appText(Res.string.benefits_welcome_pending), style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .4f))
+            CartAmount(appText(Res.string.basket_payment_total), quote.totalCfa, strong = true)
+        }
+    }
+}
+
+private enum class CheckoutError(val message: StringResource) {
+    PriceChanged(Res.string.checkout_price_changed),
+    Rejected(Res.string.checkout_rejected),
+    SubmitFailed(Res.string.checkout_submit_failed),
+}
 
 @Composable
 private fun CartAmount(label: String, amount: Int, strong: Boolean = false) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(formatCfa(amount), style = if (strong) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium,

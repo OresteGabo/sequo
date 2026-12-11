@@ -2,6 +2,7 @@ package dev.orestegabo.sequo.ui.chrome
 
 import dev.orestegabo.sequo.design.sequoBrandLogoPainter
 import dev.orestegabo.sequo.design.sequoBrandSymbolPainter
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -18,8 +19,12 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.ui.catalog.savedProductsTitle
@@ -56,6 +61,10 @@ internal fun SequoTopAppBar(
     productListing: SequoProductListing? = null,
     showBackButton: Boolean = false,
     onBackClick: () -> Unit = {},
+    cartPageVisible: Boolean = false,
+    compactCheckoutStep: CheckoutStep? = null,
+    cartItemCount: Int? = null,
+    onClearCart: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val productMode = productListing != null
@@ -93,24 +102,51 @@ internal fun SequoTopAppBar(
         } else {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    productListing?.product?.name ?: sectionTitle ?: currentDestination.appBarTitle(),
+                    when {
+                        productListing != null -> AnnotatedString(productListing.product.name)
+                        sectionTitle != null -> AnnotatedString(sectionTitle)
+                        cartPageVisible && cartItemCount != null -> cartAppBarTitle(cartItemCount)
+                        else -> AnnotatedString(currentDestination.appBarTitle())
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = if (cartPageVisible) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                (productListing?.shop?.name ?: sectionSubtitle ?: currentDestination.appBarSubtitle())?.let { subtitle ->
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                val subtitle = productListing?.shop?.name ?: sectionSubtitle ?: currentDestination.appBarSubtitle()
+                if (cartPageVisible) {
+                    Crossfade(compactCheckoutStep, animationSpec = tween(150), label = "Checkout progress") { step ->
+                        if (step != null) {
+                            val labels = checkoutStepLabels()
+                            val next = labels.getOrNull(step.ordinal + 1)
+                            CompactCheckoutProgress(
+                                currentStep = step,
+                                labels = labels,
+                                stepDescription = step.progressDescription(labels),
+                                nextStepDescription = next?.let { appText(Res.string.cart_next_step).replace("%1\$s", it) },
+                            )
+                        } else if (subtitle != null) {
+                            AppBarSubtitle(subtitle)
+                        }
+                    }
+                } else if (subtitle != null) {
+                    AppBarSubtitle(subtitle)
                 }
             }
         }
-        if (!productMode && currentDestination != SequoSection.Notifications) {
+        if (cartPageVisible) {
+            if (onClearCart != null) {
+                TextButton(
+                    onClick = onClearCart,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(appText(Res.string.cart_clear_all))
+                }
+            }
+        } else if (!productMode && currentDestination != SequoSection.Notifications) {
             IconButton(onClick = onSearchClick) {
                 Icon(Icons.Filled.Search, appText(Res.string.cd_search), modifier = Modifier.size(23.dp))
             }
@@ -125,6 +161,29 @@ internal fun SequoTopAppBar(
                 } }) { Icon(Icons.Filled.NotificationsNone, appText(Res.string.cd_notifications), modifier = Modifier.size(23.dp)) }
             }
         }
+    }
+}
+
+@Composable
+private fun AppBarSubtitle(subtitle: String) {
+    Text(
+        subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun cartAppBarTitle(itemCount: Int): AnnotatedString {
+    val title = appText(Res.string.nav_basket_title)
+    val count = if (itemCount == 1) appText(Res.string.cart_item_count_one)
+    else appText(Res.string.cart_item_count).replace("%1\$d", itemCount.toString())
+    val countColor = MaterialTheme.colorScheme.onSurfaceVariant
+    return buildAnnotatedString {
+        append(title)
+        withStyle(SpanStyle(color = countColor, fontWeight = FontWeight.Normal)) { append(" ($count)") }
     }
 }
 

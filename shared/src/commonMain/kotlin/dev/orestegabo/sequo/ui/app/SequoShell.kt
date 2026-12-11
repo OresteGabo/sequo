@@ -98,6 +98,7 @@ internal fun SequoShell(
     val latestCartOwner by rememberUpdatedState(cartOwner)
     var cart by remember(currentUser?.id, isGuest) { mutableStateOf<CartSnapshot?>(null) }
     var cartOperations by remember(currentUser?.id, isGuest) { mutableStateOf(0) }
+    var cartSubmissions by remember(cartOwner) { mutableIntStateOf(0) }
     val cartBusy = cartOperations > 0
     val cartLineOperations = remember(currentUser?.id, isGuest) { mutableStateMapOf<String, Int>() }
     val cartLineErrors = remember(currentUser?.id, isGuest) { mutableStateMapOf<String, Boolean>() }
@@ -148,7 +149,11 @@ internal fun SequoShell(
         }
     }
 
-    fun updateCart(lineId: String? = null, change: suspend (String) -> CartSnapshot) {
+    fun updateCart(
+        lineId: String? = null,
+        revealCartOnFailure: Boolean = true,
+        change: suspend (String) -> CartSnapshot,
+    ) {
         scope.launch {
             try {
                 changeCart(lineId, change)
@@ -157,8 +162,10 @@ internal fun SequoShell(
             } catch (_: Exception) {
                 if (lineId != null) cartLineErrors[lineId] = true else {
                     cartFailed = true
-                    selectedProductListing = null
-                    currentDestination = SequoSection.Basket
+                    if (revealCartOnFailure) {
+                        selectedProductListing = null
+                        currentDestination = SequoSection.Basket
+                    }
                 }
             }
         }
@@ -166,7 +173,7 @@ internal fun SequoShell(
 
     suspend fun saveProduct(token: String, productId: String, selections: List<ProductOptionSelection>, bargainingThreadId: String? = null): CartSnapshot {
         val saved = cartClient.cart(token)
-        val quantity = saved.findLine(productId, selections, bargainingThreadId)?.quantity ?: 0
+        val quantity = saved.findLine(productId, selections, bargainingThreadId, includeSaved = true)?.quantity ?: 0
         return cartClient.put(token, productId, quantity + 1, selections, bargainingThreadId).also {
             if (tapFeedback) runCatching { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
         }
@@ -247,6 +254,42 @@ internal fun SequoShell(
     }
 
     val activeShoppingNeed = shoppingPage?.takeIf { it.origin == currentDestination }?.need
+    val cartPageVisible = currentDestination == SequoSection.Basket &&
+        !searchVisible && !favoritesVisible && activeShoppingNeed == null && selectedProductListing == null
+    var cartStep by remember(cartOwner, cartPageVisible) { mutableStateOf(CheckoutStep.Cart) }
+    var compactCartProgress by remember(cartOwner, cartPageVisible) { mutableStateOf(false) }
+    fun canClearCartNow() = cartPageVisible && cartOwner != null && latestCartOwner == cartOwner &&
+        cartStep == CheckoutStep.Cart && cart?.items?.isNotEmpty() == true && !cartFailed &&
+        cartOperations == 0 && cartLineOperations.isEmpty() && cartSubmissions == 0
+
+    val canClearCart = canClearCartNow()
+    var clearCartDialogOpen by remember(cartOwner, canClearCart) { mutableStateOf(false) }
+    if (clearCartDialogOpen && canClearCart) {
+        AlertDialog(
+            onDismissRequest = { clearCartDialogOpen = false },
+            title = { Text(appText(Res.string.cart_clear_title)) },
+            text = { Text(appText(Res.string.cart_clear_detail)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (clearCartDialogOpen && canClearCartNow()) {
+                            clearCartDialogOpen = false
+                            updateCart(revealCartOnFailure = false, change = cartClient::clear)
+                        }
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(appText(Res.string.cart_clear_all))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { clearCartDialogOpen = false }) {
+                    Text(appText(Res.string.common_cancel))
+                }
+            },
+        )
+    }
+
     val shoppingCollections = remember(catalogState) {
         (catalogState as? CatalogUiState.Ready)?.snapshot?.homeShoppingCollections().orEmpty()
     }
@@ -390,7 +433,15 @@ internal fun SequoShell(
                     showBackButton = favoritesVisible || marketPageOpen || activeShoppingNeed != null ||
                         (notificationBackDestination != null && currentDestination == SequoSection.Notifications),
                     onBackClick = ::handleBack,
-                    modifier = Modifier.statusBarsPadding(),
+                    cartPageVisible = cartPageVisible,
+                    compactCheckoutStep = cartStep.takeIf { cartPageVisible && compactCartProgress },
+                    cartItemCount = cart?.totalItems?.takeIf { cartStep == CheckoutStep.Cart },
+                    onClearCart = if (canClearCart) {
+                        { if (canClearCartNow()) clearCartDialogOpen = true }
+                    } else null,
+                    modifier = if (cartPageVisible) {
+                        Modifier.background(MaterialTheme.colorScheme.cartScreenBackground).statusBarsPadding()
+                    } else Modifier.statusBarsPadding(),
                 )
             },
             bottomBar = {
@@ -414,47 +465,81 @@ internal fun SequoShell(
                         searchVisible = false
                     },
                     onCloseProduct = { selectedProductListing = null },
-                    cartContent = {
-                        BasketContent(
-                            onBrowse = { openCatalog() },
-                            cart = cart,
-                            busy = cartBusy,
-                            pendingLineIds = cartLineOperations.keys.toSet(),
-                            failedLineIds = cartLineErrors.keys.toSet(),
-                            failed = cartFailed,
-                            onRefresh = { updateCart(change = cartClient::cart) },
-                            onQuantity = { lineId, delta ->
-                                updateCart(lineId = lineId, change = { token ->
-                                    val quantity = cart?.quantityAfter(lineId, delta)
-                                    if (quantity == null) cartClient.cart(token)
-                                    else cartClient.setQuantity(token, lineId, quantity)
-                                })
-                            },
-                            onRemove = { lineId -> updateCart(lineId = lineId, change = { token -> cartClient.remove(token, lineId) }) },
-                            loadAddresses = loadSavedAddresses,
-                            saveAddress = { id, address -> cartClient.saveAddress(checkNotNull(cartAccessToken()), id, address) },
-                            loadQuote = { addressId, relayPointId, mode, usePoints ->
-                                cartClient.quote(checkNotNull(cartAccessToken()), addressId, relayPointId, mode, usePoints)
-                            },
-                            loadLoyalty = { cartClient.loyalty(checkNotNull(cartAccessToken())) },
-                            loadRelayPoints = { cartClient.relayPoints(checkNotNull(cartAccessToken())) },
-                            loadPaymentProviders = cartClient::paymentProviders,
-                            submitCheckout = { quote, provider ->
-                                val token = checkNotNull(cartAccessToken())
-                                val checkout = cartClient.checkout(token, quote, provider)
-                                // Orders retains a resumable payment even if the browser or session request fails.
-                                if (checkout.paymentProvider == "kkiapay" && checkout.status == "AWAITING_WEBHOOK") {
+                    cartContent = { cartModifier ->
+                        key(cartOwner) {
+                            BasketContent(
+                                onBrowse = { openCatalog() },
+                                cart = cart,
+                                catalog = (catalogState as? CatalogUiState.Ready)?.snapshot,
+                                busy = cartBusy,
+                                pendingLineIds = cartLineOperations.keys.toSet(),
+                                failedLineIds = cartLineErrors.keys.toSet(),
+                                failed = cartFailed,
+                                onRefresh = { updateCart(change = cartClient::cart) },
+                                onQuantity = { lineId, delta ->
+                                    updateCart(lineId = lineId, change = { token ->
+                                        val quantity = cart?.quantityAfter(lineId, delta)
+                                        if (quantity == null) cartClient.cart(token)
+                                        else cartClient.setQuantity(token, lineId, quantity)
+                                    })
+                                },
+                                onRemove = { lineId -> updateCart(lineId = lineId, change = { token -> cartClient.remove(token, lineId) }) },
+                                onSetAside = { lineId, savedForLater ->
+                                    updateCart(lineId) { token -> cartClient.setSavedForLater(token, lineId, savedForLater) }
+                                },
+                                loadAddresses = loadSavedAddresses,
+                                saveAddress = { id, address -> cartClient.saveAddress(checkNotNull(cartAccessToken()), id, address) },
+                                loadQuote = { addressId, relayPointId, mode, usePoints ->
+                                    cartClient.quote(checkNotNull(cartAccessToken()), addressId, relayPointId, mode, usePoints)
+                                },
+                                loadLoyalty = { cartClient.loyalty(checkNotNull(cartAccessToken())) },
+                                loadRelayPoints = { cartClient.relayPoints(checkNotNull(cartAccessToken())) },
+                                loadPaymentProviders = cartClient::paymentProviders,
+                                submitCheckout = { quote, provider ->
+                                    cartSubmissions++
                                     try {
-                                        val link = cartClient.kkiapaySession(token, checkout.checkoutId)
-                                        uriHandler.openUri(link.url)
-                                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                                    catch (_: Exception) { /* Resume from Orders. */ }
-                                }
-                                cart = CartSnapshot(emptyList(), 0, 0)
-                                checkout
-                            },
-                            onOpenOrders = { currentDestination = SequoSection.Orders },
-                        )
+                                        val (token, checkout) = cartMutations.withLock {
+                                            if (cartOwner == null || latestCartOwner != cartOwner) throw CancellationException("Cart session changed.")
+                                            val token = checkNotNull(cartAccessToken())
+                                            if (latestCartOwner != cartOwner) throw CancellationException("Cart session changed.")
+                                            val result = cartClient.checkout(token, quote, provider)
+                                            if (latestCartOwner != cartOwner) throw CancellationException("Cart session changed.")
+                                            if (result.status != "FAILED") {
+                                                cart = cart?.copy(items = emptyList(), totalItems = 0, subtotalCfa = 0)
+                                            }
+                                            token to result
+                                        }
+                                        scope.launch {
+                                            try {
+                                                changeCart(change = cartClient::cart)
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                // Entering Cart reloads the snapshot again.
+                                            }
+                                        }
+                                        // Orders retains a resumable payment even if the browser or session request fails.
+                                        if (checkout.paymentProvider == "kkiapay" && checkout.status == "AWAITING_WEBHOOK") {
+                                            try {
+                                                val link = cartClient.kkiapaySession(token, checkout.checkoutId)
+                                                uriHandler.openUri(link.url)
+                                            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                            catch (_: Exception) { /* Resume from Orders. */ }
+                                        }
+                                        checkout
+                                    } finally {
+                                        cartSubmissions--
+                                    }
+                                },
+                                onOpenOrders = { currentDestination = SequoSection.Orders },
+                                onProgressChanged = { step, compact ->
+                                    cartStep = step
+                                    compactCartProgress = compact
+                                },
+                                allowSystemBack = !drawerState.isOpen && drawerState.targetValue != DrawerValue.Open,
+                                modifier = cartModifier,
+                            )
+                        }
                     },
                     ordersContent = {
                         OrdersContent(
@@ -559,7 +644,7 @@ internal fun SequoContentStage(
     selectedProductListing: SequoProductListing?,
     onProductSelected: (SequoProductListing) -> Unit,
     onCloseProduct: () -> Unit,
-    cartContent: @Composable () -> Unit,
+    cartContent: @Composable (Modifier) -> Unit,
     ordersContent: @Composable () -> Unit,
     notificationsContent: @Composable () -> Unit,
     searchVisible: Boolean,
@@ -702,6 +787,8 @@ internal fun SequoContentStage(
             onCategoryUsed = onCategoryUsed,
             onToggleCategoryPinned = onToggleCategoryPinned,
         )
+    } else if (currentDestination == SequoSection.Basket && !isGuest) {
+        cartContent(modifier)
     } else {
         key(currentDestination, selectedMarketTypeKey, browseMode) {
             val marketLanding = currentDestination == SequoSection.Markets &&
@@ -733,17 +820,13 @@ internal fun SequoContentStage(
                         onAddProduct = onAddProduct,
                         onProductSelected = onProductSelected,
                     )
-                    SequoSection.Basket -> if (isGuest) {
-                        GuestSignInPanel(
-                            visual = EmptyStateVisual.Cart,
-                            title = appText(Res.string.guest_basket_title),
-                            detail = appText(Res.string.guest_basket_detail),
-                            onSignIn = onSignInRequested,
-                            onBrowse = { onDestinationSelected(SequoSection.Markets) },
-                        )
-                    } else {
-                        cartContent()
-                    }
+                    SequoSection.Basket -> GuestSignInPanel(
+                        visual = EmptyStateVisual.Cart,
+                        title = appText(Res.string.guest_basket_title),
+                        detail = appText(Res.string.guest_basket_detail),
+                        onSignIn = onSignInRequested,
+                        onBrowse = { onDestinationSelected(SequoSection.Markets) },
+                    )
                     SequoSection.Orders -> if (isGuest) {
                         GuestSignInPanel(
                             visual = EmptyStateVisual.Orders,
