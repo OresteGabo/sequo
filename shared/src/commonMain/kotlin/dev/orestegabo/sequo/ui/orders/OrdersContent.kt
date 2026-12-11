@@ -21,6 +21,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.orestegabo.sequo.core.catalog.CustomerReturnEligibility
 import dev.orestegabo.sequo.core.catalog.CustomerReturnRequest
 import dev.orestegabo.sequo.core.catalog.CheckoutSummary
@@ -29,6 +32,7 @@ import dev.orestegabo.sequo.core.catalog.CustomerDeliveryTracking
 import dev.orestegabo.sequo.core.catalog.OrderedProduct
 import dev.orestegabo.sequo.data.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import dev.orestegabo.sequo.domain.*
 import dev.orestegabo.sequo.feature.settings.appText
@@ -66,33 +70,51 @@ internal fun OrdersContent(
     loadReturns: suspend (String) -> List<CustomerReturnRequest>,
     submitReturn: suspend (String, String, String) -> CustomerReturnRequest,
 ) {
-    var refresh by remember { mutableStateOf(0) }
+    var refresh by remember(sessionKey) { mutableIntStateOf(0) }
     var checkouts by remember(sessionKey) { mutableStateOf(emptyList<CheckoutSummary>()) }
     var orders by remember(sessionKey) { mutableStateOf(emptyList<CustomerOrderDetails>()) }
     var loading by remember(sessionKey) { mutableStateOf(true) }
     var failed by remember(sessionKey) { mutableStateOf(false) }
-    LaunchedEffect(refresh, sessionKey) {
-        loading = true
-        failed = false
-        checkouts = emptyList()
-        orders = emptyList()
-        try {
-            val savedCheckouts = loadCheckouts()
-            val savedOrders = loadOrders()
-            checkouts = savedCheckouts
-            orders = savedOrders
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            checkouts = emptyList()
-            orders = emptyList()
-            failed = true
-        } finally {
+    var loadedOnce by remember(sessionKey) { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val readCheckouts by rememberUpdatedState(loadCheckouts)
+    val readOrders by rememberUpdatedState(loadOrders)
+    LaunchedEffect(refresh, sessionKey, lifecycle) {
+        if (sessionKey == null) {
             loading = false
+            loadedOnce = true
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                try {
+                    val savedCheckouts = readCheckouts()
+                    val savedOrders = readOrders()
+                    checkouts = savedCheckouts
+                    orders = savedOrders
+                    loadedOnce = true
+                    failed = false
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    failed = true
+                } finally {
+                    loading = false
+                }
+                val activeOrder = orders.any { it.order.orderStatus == "ACCEPTED_FOR_FULFILLMENT" }
+                val confirmedCheckouts = orders.mapTo(mutableSetOf()) { it.order.checkoutId }
+                val pendingPayment = checkouts.any { it.status == "AWAITING_WEBHOOK" && it.checkoutId !in confirmedCheckouts }
+                if (!failed && !activeOrder && !pendingPayment) break
+                delay(if (failed) 30_000L else 10_000L)
+            }
         }
     }
     if (loading) Text(appText(Res.string.orders_loading))
-    if (failed) Text(appText(Res.string.orders_load_failed), color = MaterialTheme.colorScheme.error)
+    if (failed) Text(
+        appText(if (loadedOnce) Res.string.orders_tracking_refresh_failed else Res.string.orders_load_failed),
+        color = if (loadedOnce) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+    )
 
     val completedCheckoutIds = orders.map { it.order.checkoutId }.toSet()
     val pendingRows = checkouts.filter { it.checkoutId !in completedCheckoutIds }.map {
@@ -104,7 +126,8 @@ internal fun OrdersContent(
         val destination = details.deliveries.mapNotNull { it.relayDestination?.name }.distinct().takeIf { it.isNotEmpty() }?.joinToString(" / ")
             ?: checkouts.firstOrNull { it.checkoutId == order.checkoutId }?.destinationLabel
         OrderHistoryRow(order.id, order.orderStatus, order.totalCfa, destination, order.createdAt, details.lines, details.deliveries, persistedOrder = true,
-            displayReference = order.publicReference?.takeIf(String::isNotBlank) ?: order.id, testOrder = order.testOrder)
+            displayReference = order.publicReference?.takeIf(String::isNotBlank) ?: order.id, testOrder = order.testOrder,
+            progress = details.trackingProgress())
     }
     val rows = (pendingRows + orderRows).sortedByDescending { it.createdAt }
     if (!loading && !failed && rows.isEmpty()) {
@@ -124,16 +147,26 @@ internal fun OrdersContent(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                        Text(appText(orderHistoryStatus(row.status)), modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    if (row.progress == null) {
+                        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text(appText(orderHistoryStatus(row.status)), modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                        Spacer(Modifier.weight(1f))
+                    } else {
+                        Text(row.displayReference, modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Spacer(Modifier.weight(1f))
                     Text(formatCfa(row.totalCfa), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                 }
-                Text(row.displayReference, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (row.progress == null) {
+                    Text(row.displayReference, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else {
+                    OrderTrackingSummary(row.progress)
+                }
                 row.lines.take(if (expanded) row.lines.size else 2).forEach {
                     Text("${it.quantity} × ${it.productName}", style = MaterialTheme.typography.bodyMedium)
                     it.optionLabel?.takeIf(String::isNotBlank)?.let { label ->
@@ -145,7 +178,8 @@ internal fun OrdersContent(
                 }
                 if(row.testOrder && (!row.kkiapay || row.persistedOrder)) {
                     val checkoutId=orders.firstOrNull {it.order.id==row.id}?.order?.checkoutId ?: row.id
-                    TestOrderControls(checkoutId,row.persistedOrder,row.status,refresh,confirmTestPayment,loadTestDispatch,assignTestRider,onChanged={refresh++})
+                    TestOrderControls(checkoutId,row.persistedOrder,row.status,refresh,confirmTestPayment,loadTestDispatch,assignTestRider,
+                        onChanged={refresh++}, trackingStage = row.progress?.current)
                 }
                 if (dev.orestegabo.sequo.core.network.NetworkConfig.Environment == "DEMO") {
                     val checkoutId = orders.firstOrNull { it.order.id == row.id }?.order?.checkoutId ?: row.id
@@ -156,24 +190,29 @@ internal fun OrdersContent(
                     Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null)
                 }
                 if (expanded) {
-                HorizontalDivider()
-                row.destination?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                row.deliveries.forEach { delivery ->
-                    Text(appText(customerDeliveryStatus(delivery.status)), style = MaterialTheme.typography.titleSmall)
-                    Text(delivery.publicReference?.takeIf(String::isNotBlank) ?: delivery.deliveryCode, style = MaterialTheme.typography.bodySmall)
-                    delivery.deliveryOption?.let { mode -> Text("${appText(deliveryModeName(mode.id))} · ${mode.etaMinMinutes}–${mode.etaMaxMinutes} min · ${formatCfa(mode.deliveryFeeCfa)}") }
-                    delivery.relayDestination?.let { relay -> Text(listOfNotNull(relay.name, relay.neighborhood, relay.city).joinToString(" · ")) }
-                    delivery.relayDepositedAt?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                }
-                if (row.deliveries.any { it.relayDestination != null }) {
-                    key(sessionKey, row.id, refresh) { RelayPickupContent(row.id, loadRelayPickups, renewRelayPickup) }
-                }
-                if (row.persistedOrder) {
-                    key(sessionKey, row.id) {
-                        CustomerReturnContent(row.id, refresh, loadReturnEligibility, loadReturns, submitReturn,
-                            onRequested = { refresh++ })
+                    HorizontalDivider()
+                    row.destination?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    row.progress?.let { OrderTrackingTimeline(it) }
+                    val multipleDeliveries = row.deliveries.size > 1
+                    row.deliveries.forEach { delivery ->
+                        if (multipleDeliveries || row.progress == null) {
+                            Text(appText(customerDeliveryStatus(delivery.status)), style = MaterialTheme.typography.titleSmall)
+                        }
+                        Text(delivery.publicReference?.takeIf(String::isNotBlank) ?: delivery.deliveryCode, style = MaterialTheme.typography.bodySmall)
+                        delivery.deliveryOption?.let { mode -> Text("${appText(deliveryModeName(mode.id))} · ${mode.etaMinMinutes}–${mode.etaMaxMinutes} min · ${formatCfa(mode.deliveryFeeCfa)}") }
+                        delivery.relayDestination?.let { relay -> Text(listOfNotNull(relay.name, relay.neighborhood, relay.city).joinToString(" · ")) }
+                        if (multipleDeliveries) OrderTrackingTimeline(delivery.trackingProgress(), showTitle = false)
                     }
-                }
+                    val readyRelayDeliveries = row.deliveries.filter { it.status == "DEPOSITED_AT_RELAY" }.map { it.deliveryCode }
+                    if (readyRelayDeliveries.isNotEmpty()) {
+                        key(sessionKey, row.id, refresh, readyRelayDeliveries) { RelayPickupContent(row.id, loadRelayPickups, renewRelayPickup) }
+                    }
+                    if (row.persistedOrder) {
+                        key(sessionKey, row.id, row.status) {
+                            CustomerReturnContent(row.id, refresh, loadReturnEligibility, loadReturns, submitReturn,
+                                onRequested = { refresh++ })
+                        }
+                    }
                 }
             }
         }
@@ -252,16 +291,18 @@ private data class OrderHistoryRow(
     val testOrder: Boolean = false,
     val kkiapay: Boolean = false,
     val paymentSandbox: Boolean = false,
+    val progress: OrderTrackingProgress? = null,
 )
 
 private fun customerDeliveryStatus(status: String) = when (status) {
     "CREATED", "OFFERED_TO_COURIER" -> Res.string.orders_delivery_offered
     "ACCEPTED_BY_COURIER" -> Res.string.orders_delivery_accepted
-    "PICKED_UP_FROM_SELLER" -> Res.string.orders_on_way
-    "DELIVERED_TO_CUSTOMER", "RELEASED_BY_RELAY" -> Res.string.orders_delivered
-    "DEPOSITED_AT_RELAY" -> Res.string.basket_delivery_relay
+    "PICKED_UP_FROM_SELLER", "HANDED_TO_SEQUO" -> Res.string.orders_on_way
+    "DELIVERED_TO_CUSTOMER" -> Res.string.orders_delivered
+    "RELEASED_BY_RELAY" -> Res.string.orders_tracking_collected
+    "DEPOSITED_AT_RELAY" -> Res.string.orders_tracking_ready_at_relay
     "PROBLEM_REPORTED" -> Res.string.orders_delivery_problem
-    "CANCELLED" -> Res.string.basket_payment_cancelled
+    "CANCELLED" -> Res.string.orders_tracking_cancelled
     else -> Res.string.orders_status_unknown
 }
 

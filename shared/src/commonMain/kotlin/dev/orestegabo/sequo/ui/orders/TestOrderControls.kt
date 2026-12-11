@@ -14,7 +14,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun TestOrderControls(id:String,confirmed:Boolean,status:String,refresh:Int,confirm:suspend(String)->CheckoutSummary,
-    loadDispatch:suspend(String)->TestDispatchState,assign:suspend(String,String)->TestDispatchState,onChanged:()->Unit) {
+    loadDispatch:suspend(String)->TestDispatchState,assign:suspend(String,String)->TestDispatchState,onChanged:()->Unit,
+    trackingStage: OrderTrackingStage? = null) {
     val french=LocalAppLanguage.current==AppLanguage.French
     fun t(en:String,fr:String)=if(french)fr else en
     var state by remember(id){mutableStateOf<TestDispatchState?>(null)}
@@ -23,7 +24,7 @@ internal fun TestOrderControls(id:String,confirmed:Boolean,status:String,refresh
     var error by remember(id){mutableStateOf(false)}
     var retry by remember {mutableStateOf(0)}
     val scope=rememberCoroutineScope()
-    LaunchedEffect(id,confirmed,refresh,retry){if(confirmed)try{state=loadDispatch(id);error=false}catch(e:CancellationException){throw e}catch(_:Exception){error=true}}
+    LaunchedEffect(id,confirmed,refresh,retry,trackingStage){if(confirmed)try{state=loadDispatch(id);error=false}catch(e:CancellationException){throw e}catch(_:Exception){error=true}}
     Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.tertiaryContainer.copy(alpha=.5f)) {
         Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Text(t("TEST ORDER · no money moved","COMMANDE DE TEST · aucun paiement"),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)

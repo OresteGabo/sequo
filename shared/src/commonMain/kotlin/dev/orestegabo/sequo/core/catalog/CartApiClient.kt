@@ -253,12 +253,36 @@ internal data class CustomerOrderDetails(
     val order: CustomerOrder,
     val lines: List<OrderedProduct>,
     val deliveries: List<CustomerDeliveryTracking> = emptyList(),
+    val merchantSubOrders: List<CustomerMerchantSubOrder> = emptyList(),
+    val timeline: List<CustomerOrderTimelineEvent> = emptyList(),
 )
 
 @Serializable
-internal data class CustomerDeliveryTracking(val deliveryCode: String, val status: String, val updatedAt: String,
-    val relayDestination: RelayDestination? = null, val relayDepositedAt: String? = null, val deliveryOption: DeliveryModeOffer? = null,
-    val publicReference: String? = null, val orderReference: String? = null)
+internal data class CustomerMerchantSubOrder(
+    val status: String,
+    val preparingAt: String? = null,
+    val packedReadyAt: String? = null,
+)
+
+@Serializable
+internal data class CustomerOrderTimelineEvent(val eventType: String, val createdAt: String)
+
+@Serializable
+internal data class CustomerDeliveryTracking(
+    val deliveryCode: String,
+    val status: String,
+    val updatedAt: String,
+    val relayDestination: RelayDestination? = null,
+    val relayDepositedAt: String? = null,
+    val deliveryOption: DeliveryModeOffer? = null,
+    val publicReference: String? = null,
+    val orderReference: String? = null,
+    val destinationType: String? = null,
+    val courierAssigned: Boolean? = null,
+    val acceptedAt: String? = null,
+    val pickupAt: String? = null,
+    val deliveredAt: String? = null,
+)
 
 @Serializable
 internal data class RelayDestination(val id: String, val name: String, val city: String? = null,
@@ -274,6 +298,10 @@ internal data class CustomerOrder(
     val publicReference: String? = null,
     val checkoutReference: String? = null,
     val testOrder: Boolean = false,
+    val route: String? = null,
+    val requiresConsolidation: Boolean? = null,
+    val paymentStatus: String? = null,
+    val deliveredAt: String? = null,
 )
 
 @Serializable
