@@ -42,16 +42,27 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
             setBody(CartSaveForLaterRequest(savedForLater))
         }.body()
 
+    suspend fun setSavedForLater(token: String, lineIds: List<String>, savedForLater: Boolean): CartSnapshot =
+        client.put("/api/cart/items/saved-for-later") {
+            bearerAuth(token)
+            setBody(CartBatchSaveForLaterRequest(lineIds, savedForLater))
+        }.body()
+
     suspend fun remove(token: String, lineId: String): CartSnapshot =
         client.delete("/api/cart/items/$lineId") { bearerAuth(token) }.body()
 
     suspend fun clear(token: String): CartSnapshot =
         client.delete("/api/cart") { bearerAuth(token) }.body()
 
-    suspend fun quote(token: String, addressId: String, relayPointId: String? = null, deliveryMode: String? = null,
-        redeemLoyaltyPoints: Boolean = false): CartQuote = client.get("/api/cart/quote") {
+    suspend fun quote(
+        token: String,
+        addressId: String?,
+        relayPointId: String? = null,
+        deliveryMode: String? = null,
+        redeemLoyaltyPoints: Boolean = false,
+    ): CartQuote = client.get("/api/cart/quote") {
         bearerAuth(token)
-        parameter("addressId", addressId)
+        addressId?.let { parameter("addressId", it) }
         relayPointId?.let { parameter("relayPointId", it) }
         deliveryMode?.let { parameter("deliveryMode", it) }
         if (redeemLoyaltyPoints) parameter("redeemLoyaltyPoints", true)
@@ -89,8 +100,17 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
     suspend fun checkout(token: String, quote: CartQuote, paymentProvider: String): CheckoutSummary =
         client.post("/api/orders/checkouts") {
             bearerAuth(token)
-            setBody(CartCheckoutRequest(quote.addressId, quote.revision, paymentProvider, quote.relayPointId,
-                quote.deliveryOption?.id, quote.testOrderAvailable, quote.redeemLoyaltyPoints))
+            setBody(
+                CartCheckoutRequest(
+                    quoteRevision = quote.revision,
+                    paymentProvider = paymentProvider,
+                    addressId = quote.addressId,
+                    relayPointId = quote.relayPointId,
+                    deliveryMode = quote.deliveryOption?.id,
+                    testOrder = quote.testOrderAvailable,
+                    redeemLoyaltyPoints = quote.redeemLoyaltyPoints,
+                ),
+            )
         }.body()
 
     suspend fun kkiapaySession(token: String, checkoutId: String): KkiapayPaymentLink =
@@ -150,6 +170,9 @@ private data class CartQuantityRequest(val quantity: Int)
 private data class CartSaveForLaterRequest(val savedForLater: Boolean)
 
 @Serializable
+private data class CartBatchSaveForLaterRequest(val itemIds: List<String>, val savedForLater: Boolean)
+
+@Serializable
 private data class CartItemRequest(val productId: String, val quantity: Int, val selections: List<ProductOptionSelection>, val bargainingThreadId: String? = null)
 
 @Serializable
@@ -191,6 +214,7 @@ internal data class CartLine(
     val negotiatedUnitPriceCfa: Int? = null,
     val negotiatedPriceExpiresAt: String? = null,
     val unavailableReason: String? = null,
+    val relayRestriction: String? = null,
 )
 
 @Serializable
@@ -204,7 +228,7 @@ internal data class CartProduct(
 
 @Serializable
 internal data class CartQuote(
-    val addressId: String,
+    val addressId: String? = null,
     val revision: String,
     val productTotalCfa: Int,
     val optionTotalCfa: Int,
@@ -228,9 +252,15 @@ internal data class CartQuote(
 
 
 @Serializable
-private data class CartCheckoutRequest(val addressId: String, val quoteRevision: String, val paymentProvider: String,
-    val relayPointId: String? = null, val deliveryMode: String? = null, val testOrder: Boolean = false,
-    val redeemLoyaltyPoints: Boolean = false)
+private data class CartCheckoutRequest(
+    val quoteRevision: String,
+    val paymentProvider: String,
+    val addressId: String? = null,
+    val relayPointId: String? = null,
+    val deliveryMode: String? = null,
+    val testOrder: Boolean = false,
+    val redeemLoyaltyPoints: Boolean = false,
+)
 
 @Serializable
 internal data class CheckoutSummary(

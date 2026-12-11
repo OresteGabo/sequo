@@ -488,10 +488,19 @@ internal fun SequoShell(
                                 onSetAside = { lineId, savedForLater ->
                                     updateCart(lineId) { token -> cartClient.setSavedForLater(token, lineId, savedForLater) }
                                 },
+                                onSetAsideBatch = { lineIds, savedForLater ->
+                                    changeCart { token -> cartClient.setSavedForLater(token, lineIds, savedForLater) }
+                                },
                                 loadAddresses = loadSavedAddresses,
                                 saveAddress = { id, address -> cartClient.saveAddress(checkNotNull(cartAccessToken()), id, address) },
                                 loadQuote = { addressId, relayPointId, mode, usePoints ->
-                                    cartClient.quote(checkNotNull(cartAccessToken()), addressId, relayPointId, mode, usePoints)
+                                    cartClient.quote(
+                                        token = checkNotNull(cartAccessToken()),
+                                        addressId = addressId,
+                                        relayPointId = relayPointId,
+                                        deliveryMode = mode,
+                                        redeemLoyaltyPoints = usePoints,
+                                    )
                                 },
                                 loadLoyalty = { cartClient.loyalty(checkNotNull(cartAccessToken())) },
                                 loadRelayPoints = { cartClient.relayPoints(checkNotNull(cartAccessToken())) },
