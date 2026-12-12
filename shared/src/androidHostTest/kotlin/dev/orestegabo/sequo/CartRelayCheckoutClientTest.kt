@@ -1,6 +1,8 @@
 package dev.orestegabo.sequo
 
 import dev.orestegabo.sequo.core.catalog.CartApiClient
+import dev.orestegabo.sequo.core.catalog.MerchantNotAcceptingOrders
+import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.network.defaultNetworkJson
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -18,9 +20,31 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class CartRelayCheckoutClientTest {
+    @Test
+    fun pausedQuoteHasADistinctFailureAndOtherQuoteErrorsKeepTheirExistingContract() = runBlocking<Unit> {
+        var responseBody = """{"code":"merchant_not_accepting_orders","message":"Temporarily paused."}"""
+        val client = CartApiClient(HttpClient(MockEngine {
+            throw SequoApiException(400, responseBody, "Quote rejected.")
+        }))
+        try {
+            assertFailsWith<MerchantNotAcceptingOrders> {
+                client.quote("customer-fixture", addressId = "address-1")
+            }
+            responseBody = """{"code":"invalid_request","message":"Address unavailable."}"""
+            val failure = assertFailsWith<SequoApiException> {
+                client.quote("customer-fixture", addressId = "address-1")
+            }
+            assertEquals(400, failure.statusCode)
+            assertEquals(responseBody, failure.responseBody)
+        } finally {
+            client.close()
+        }
+    }
+
     @Test
     fun relayQuoteAndCheckoutOmitAnUnneededAddress() = runBlocking<Unit> {
         val responseHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())

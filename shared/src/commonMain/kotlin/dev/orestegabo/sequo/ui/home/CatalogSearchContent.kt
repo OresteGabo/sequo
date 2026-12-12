@@ -19,12 +19,14 @@ import dev.orestegabo.sequo.feature.settings.appText
 import sequo.shared.generated.resources.*
 import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequo.model.SequoProductListing
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CatalogSearchContent(
     query: String, catalog: CatalogSnapshot?, loading: Boolean, failed: Boolean,
     onReload: () -> Unit, onAddProduct: (String) -> Unit,
+    loadOffersByReference: suspend (String) -> List<SequoProductListing>,
     onProductSelected: (SequoProductListing) -> Unit,
     onClearQuery: () -> Unit,
     onBrowse: () -> Unit,
@@ -33,11 +35,28 @@ internal fun CatalogSearchContent(
     var filter by remember { mutableStateOf(SearchOfferFilter.All) }
     var sort by remember { mutableStateOf(SearchResultSort.Relevance) }
     var sortMenu by remember { mutableStateOf(false) }
-    val rawMatches = remember(catalog, query) { catalog?.searchProducts(query).orEmpty() }
+    val reference = remember(query) { catalogPublicReference(query) }
+    var referenceMatches by remember(reference) { mutableStateOf<List<SequoProductListing>?>(null) }
+    var referenceFailed by remember(reference) { mutableStateOf(false) }
+    var referenceRetry by remember(reference) { mutableStateOf(0) }
+    LaunchedEffect(reference, referenceRetry) {
+        if (reference == null) return@LaunchedEffect
+        try {
+            referenceMatches = loadOffersByReference(reference)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            referenceFailed = true
+        }
+    }
+    val searching = if (reference == null) loading else referenceMatches == null && !referenceFailed
+    val searchFailed = if (reference == null) failed || catalog == null else referenceFailed
+    val rawMatches = if (reference != null) referenceMatches.orEmpty()
+        else remember(catalog, query) { catalog?.searchProducts(query).orEmpty() }
     val hasDistances = rawMatches.any { it.searchDistance() != null }
     val effectiveSort = if (sort == SearchResultSort.Nearest && !hasDistances) SearchResultSort.Relevance else sort
     val matches = remember(rawMatches, query, filter, effectiveSort) { rawMatches.refineSearchResults(query, filter, effectiveSort) }
-    if (!loading && !failed && catalog != null && rawMatches.isNotEmpty()) {
+    if (!searching && !searchFailed && rawMatches.isNotEmpty()) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             SearchOfferFilter.entries.forEachIndexed { index, option ->
                 SegmentedButton(selected = filter == option, onClick = { filter = option },
@@ -67,16 +86,22 @@ internal fun CatalogSearchContent(
         }
     }
     when {
-        loading -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        searching -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(20.dp))
             Text(if (french) "Chargement du catalogue…" else "Loading the catalog…")
         }
-        failed || catalog == null -> {
+        searchFailed -> {
             SearchMessage(if (french) "Catalogue indisponible" else "Catalog unavailable",
                 if (french) "Actualisez pour rechercher les produits disponibles." else "Refresh to search available products.")
-            OutlinedButton(onClick = onReload) { Text(appText(Res.string.cart_refresh)) }
+            OutlinedButton(onClick = {
+                if (reference == null) onReload() else {
+                    referenceMatches = null
+                    referenceFailed = false
+                    referenceRetry++
+                }
+            }) { Text(appText(Res.string.cart_refresh)) }
         }
-        catalog.products.isEmpty() -> SequoEmptyState(
+        reference == null && catalog?.products?.isEmpty() == true -> SequoEmptyState(
             visual = EmptyStateVisual.Catalog,
             title = appText(Res.string.empty_catalog_title), detail = appText(Res.string.empty_catalog_detail),
             actionLabel = appText(Res.string.cart_refresh), onAction = onReload,

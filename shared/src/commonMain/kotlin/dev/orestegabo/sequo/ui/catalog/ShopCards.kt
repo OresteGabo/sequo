@@ -29,7 +29,11 @@ import dev.orestegabo.sequo.domain.*
 import dev.orestegabo.sequo.logic.*
 import dev.orestegabo.sequo.model.*
 import dev.orestegabo.sequo.core.platform.*
+import dev.orestegabo.sequo.core.catalog.StorefrontPhotoKind
+import dev.orestegabo.sequo.core.catalog.catalogCameraVersion
 import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
+import dev.orestegabo.sequo.core.catalog.marketShopIsOpen
+import dev.orestegabo.sequo.core.catalog.storefrontPhotoUrl
 import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequo.feature.settings.appCatalogText
 import dev.orestegabo.sequo.feature.settings.appText
@@ -65,11 +69,14 @@ internal fun SequoShopCard(
     SequoCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                SequoShoppingMark(Modifier.size(42.dp))
+                ShopLogo(shop, Modifier.size(42.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(shop.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     listOfNotNull(shop.area, shop.kind?.let { appCatalogText(it) }).joinToString(" / ").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.70f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    shop.openStatus?.let { Text(appCatalogText(it), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+                    marketShopOrdersLabel(shop)?.let {
+                        Text(it, style = MaterialTheme.typography.labelMedium, color = if (shop.marketShopIsOpen())
+                            MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 RatingMark(shop.rating)
             }
@@ -101,8 +108,21 @@ internal fun SequoShopCard(
 }
 
 @Composable
-internal fun ShopSummaryRow(shop: SequoShop, showProductPhotos: Boolean = false) {
+internal fun ShopLogo(shop: SequoShop, modifier: Modifier, showFallback: Boolean = true) {
+    val url = shop.storefrontPhotoUrl(StorefrontPhotoKind.Logo)
+    if (url == null && !showFallback) return
+    val bitmap = rememberCatalogImage(url).bitmap
+    if (bitmap == null) {
+        SequoShoppingMark(modifier)
+    } else {
+        Image(bitmap, null, modifier.clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+    }
+}
+
+@Composable
+internal fun ShopSummaryRow(shop: SequoShop, showProductPhotos: Boolean = false, showPublicDetails: Boolean = false) {
     val photos = if (showProductPhotos) remember(shop.products) { shopPreviewPhotos(shop.products) } else emptyList()
+    val coverUrl = if (showPublicDetails) shop.storefrontPhotoUrl(StorefrontPhotoKind.Cover) else null
     val largeText = LocalDensity.current.fontScale >= 1.45f
     Surface(
         modifier = Modifier
@@ -122,8 +142,17 @@ internal fun ShopSummaryRow(shop: SequoShop, showProductPhotos: Boolean = false)
                 else -> 46.dp
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (coverUrl != null) {
+                    ProductPhotoPreview(
+                        photo = rememberCatalogImage(coverUrl),
+                        modifier = Modifier.fillMaxWidth().aspectRatio(2.4f).clip(RoundedCornerShape(14.dp)),
+                        contentScale = ContentScale.Crop,
+                        description = null,
+                        compact = true,
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (photos.isEmpty()) SequoShoppingMark(Modifier.size(42.dp))
+                    ShopLogo(shop, Modifier.size(42.dp), showFallback = photos.isEmpty())
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             shop.name,
@@ -154,6 +183,23 @@ internal fun ShopSummaryRow(shop: SequoShop, showProductPhotos: Boolean = false)
                     if (!stackPhotos) ShopProductPhotoStack(photos, photoDiameter)
                 }
                 if (stackPhotos) ShopProductPhotoStack(photos, photoDiameter, Modifier.align(Alignment.End))
+                if (showPublicDetails) {
+                    shop.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    shop.publicReference?.let { reference ->
+                        Text(appText(Res.string.catalog_shop_reference).replace("{reference}", reference),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val contacts = listOfNotNull(
+                        shop.contactPhone?.let { appText(Res.string.cart_address_phone) to it },
+                        shop.contactEmail?.let { appText(Res.string.settings_email) to it },
+                    )
+                    contacts.forEach { (label, value) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(value, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
                 ShopFacts(shop)
                 Box(
                     modifier = Modifier
@@ -162,11 +208,13 @@ internal fun ShopSummaryRow(shop: SequoShop, showProductPhotos: Boolean = false)
                         .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (shop.openStatus != null) ShopStatusDot()
+                    val status = marketShopOrdersLabel(shop)
+                    val isOpen = shop.marketShopIsOpen()
+                    if (status != null) ShopStatusDot(isOpen)
                     Text(
-                        shop.openStatus?.let { appCatalogText(it) }.orEmpty(),
+                        status.orEmpty(),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (isOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -185,12 +233,12 @@ internal fun ShopSummaryRow(shop: SequoShop, showProductPhotos: Boolean = false)
 }
 
 @Composable
-internal fun ShopStatusDot() {
+private fun ShopStatusDot(isOpen: Boolean) {
     Box(
         modifier = Modifier
             .size(9.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary),
+            .background(if (isOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
     )
 }
 
@@ -215,6 +263,7 @@ internal fun ProductLine(
                     Text(product.optionHint.takeIf { it.isNotBlank() } ?: appCatalogText(productSubcategory(product)),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (!product.availableForPurchase) ProductAvailabilityLabel(product)
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -222,11 +271,13 @@ internal fun ProductLine(
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         NegotiablePrice(product, onNegotiateClick = onNegotiateClick)
-                        ProductDiscountBadge(product)
-                        SequoTinyButton(
-                            appText(Res.string.home_add),
-                            if (product.customizations.isEmpty()) ({ onAddProduct(product.id) }) else onProductClick,
-                        )
+                        if (product.availableForPurchase) {
+                            ProductDiscountBadge(product)
+                            SequoTinyButton(
+                                appText(Res.string.home_add),
+                                if (!product.needsDetailsBeforeAdding) ({ onAddProduct(product.id) }) else onProductClick,
+                            )
+                        }
                     }
                 }
             }
@@ -302,6 +353,7 @@ internal fun CompactProductCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (!product.availableForPurchase) ProductAvailabilityLabel(product)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -313,9 +365,12 @@ internal fun CompactProductCard(
                             onNegotiateClick = onNegotiateClick,
                             compact = true,
                         )
-                        ProductDiscountBadge(product = product, compact = true)
+                        if (product.availableForPurchase) ProductDiscountBadge(product = product, compact = true)
                     }
-                    SequoTinyButton(appText(Res.string.home_add), if (product.customizations.isEmpty()) ({ onAddProduct(product.id) }) else onProductClick)
+                    if (product.availableForPurchase) {
+                        SequoTinyButton(appText(Res.string.home_add),
+                            if (!product.needsDetailsBeforeAdding) ({ onAddProduct(product.id) }) else onProductClick)
+                    }
                 }
             }
         }
@@ -339,6 +394,7 @@ internal fun NegotiablePrice(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
+    if (!product.availableForPurchase && !product.isNegotiable) return
     val maxLines = if (compact) 1 else Int.MAX_VALUE
     if (product.isNegotiable) {
         Surface(
@@ -410,6 +466,7 @@ internal fun PhotoAuthenticityBadge(
     if (!product.isCameraVerified) return
 
     val badgeColor = if (onDark) Color.White else MaterialTheme.colorScheme.primary
+    val verifiedPhotoLabel = appText(Res.string.catalog_verified_photo)
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
@@ -423,13 +480,13 @@ internal fun PhotoAuthenticityBadge(
         ) {
             Icon(
                 imageVector = Icons.Filled.Verified,
-                contentDescription = "Sequo verified photo",
+                contentDescription = verifiedPhotoLabel.takeIf { compact },
                 tint = badgeColor,
                 modifier = Modifier.size(if (compact) 12.dp else 14.dp),
             )
             if (!compact) {
                 Text(
-                    "Sequo verified",
+                    verifiedPhotoLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = badgeColor,
                     fontWeight = FontWeight.Bold,
@@ -493,7 +550,7 @@ internal fun ProductPhotoActionDialog(
 ) {
     val exporter = rememberProductPhotoExporter()
     val scope = rememberCoroutineScope()
-    val photo = loadedPhoto ?: rememberCatalogPhoto(product.id, source)
+    val photo = loadedPhoto ?: rememberCatalogPhoto(product.id, source, product.catalogCameraVersion)
     val image = photo.bitmap
     val language = LocalAppLanguage.current
     var statusMessage by remember(product.id, source) { mutableStateOf<String?>(null) }

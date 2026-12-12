@@ -1,6 +1,8 @@
 package dev.orestegabo.sequo.core.bargaining
 
+import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
+import dev.orestegabo.sequo.core.network.defaultNetworkJson
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.bearerAuth
@@ -53,6 +55,7 @@ internal data class BargainingThread(
     val id: String,
     val productId: String,
     val status: String,
+    val customerId: String? = null,
     val acceptedPriceCfa: Int? = null,
     val catalogPriceCfa: Int? = null,
     val expiresAt: String? = null,
@@ -70,3 +73,26 @@ internal data class BargainingThread(
 
 @Serializable
 internal data class BargainingOffer(val id: String, val actorType: String, val offerType: String, val amountCfa: Int? = null, val message: String? = null)
+
+internal fun BargainingThread?.canProposeFor(productEligible: Boolean): Boolean =
+    productEligible && (this == null ||
+        (bargainingEnabled && nextActor == "CUSTOMER" && status in setOf("OPEN", "REJECTED") && attemptsRemaining > 0))
+
+internal enum class BargainingRequestProblem { Ineligible, InvalidOffer, SignInRequired, Failed }
+
+internal fun Exception.bargainingRequestProblem(): BargainingRequestProblem {
+    val error = this as? SequoApiException ?: return BargainingRequestProblem.Failed
+    if (error.statusCode == 401 || error.statusCode == 403) return BargainingRequestProblem.SignInRequired
+    if (error.statusCode != 400) return BargainingRequestProblem.Failed
+    val code = error.responseBody?.let { body ->
+        runCatching { defaultNetworkJson.decodeFromString<BargainingError>(body).code }.getOrNull()
+    }
+    return when (code) {
+        "bargaining_unavailable", "product_out_of_stock" -> BargainingRequestProblem.Ineligible
+        "bargaining_offer_invalid" -> BargainingRequestProblem.InvalidOffer
+        else -> BargainingRequestProblem.Failed
+    }
+}
+
+@Serializable
+private data class BargainingError(val code: String)

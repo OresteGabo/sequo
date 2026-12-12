@@ -1,6 +1,8 @@
 package dev.orestegabo.sequo
 
 import dev.orestegabo.sequo.core.notification.*
+import dev.orestegabo.sequo.feature.settings.AppLanguage
+import dev.orestegabo.sequo.ui.notifications.localizedNotice
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -101,6 +103,68 @@ class CustomerInboxClientTest {
             try { assertFailsWith<ResponseException> { failed.inbox() } } finally { failed.close() }
         }
     }
+    @Test fun bargainingNotificationResolvesAnOwnedExactThreadAndRejectsOtherDestinations() = runBlocking<Unit> {
+        val safeLink = "sequo://bargaining/threads/thread-1"
+        val message = CustomerInboxMessage("notification-1", account, "SEQUO_CUSTOMER", "BARGAINING_COUNTERED",
+            "INFO", "Fixture counter", "Fixture body", "2026-11-08T10:00:00Z", actionUrl = safeLink)
+        var owner = account
+        val paths = mutableListOf<String>()
+        val client = CustomerInboxClient(account, { "fixture-token" }, { account }, http(MockEngine { request ->
+            paths += request.url.encodedPath
+            assertEquals("Bearer fixture-token", request.headers[HttpHeaders.Authorization])
+            val body = if (request.url.encodedPath.endsWith("/me")) profile()
+                else """{"id":"thread-1","customerId":"$owner","productId":"product-1","status":"OPEN"}"""
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }), base)
+        try {
+            assertEquals("product-1", client.bargainingThread(message).productId)
+            assertEquals(listOf("/api/auth/me", "/api/bargaining/threads/thread-1"), paths)
+            assertNull(message.copy(actionUrl = "$safeLink?extra=true").bargainingThreadId())
+            assertNull(message.copy(actionUrl = "sequo://merchant/bargaining/threads/thread-1").bargainingThreadId())
+            assertNull(message.copy(eventType = "ORDER_CREATED").bargainingThreadId())
+            assertFailsWith<IllegalArgumentException> { client.bargainingThread(message.copy(recipientUserId = "other")) }
+            assertEquals(2, paths.size)
+            owner = "other"
+            assertFailsWith<IllegalArgumentException> { client.bargainingThread(message) }
+        } finally { client.close() }
+    }
+
+    @Test fun merchantNotificationsDistinguishMissedConfirmationAndSellerRefusal() {
+        val refusal = CustomerInboxMessage("notice-1", account, "SEQUO_CUSTOMER", "MERCHANT_REJECTED_ORDER",
+            "INFO", "Fixture refusal", "Fixture body", "2026-12-11T09:00:00Z",
+            payload = """{"responseDisposition":"ORDER_CANCELLED"}""")
+        val expired = refusal.copy(eventType = "MERCHANT_SLA_WARNING",
+            payload = """{"responseExpiredAt":"2026-12-11T09:00:00Z","disposition":"OPERATIONS_REVIEW_REQUIRED"}""")
+        val declined = requireNotNull(refusal.merchantResponseAlert())
+        assertEquals(CustomerMerchantResponseKind.Refused, declined.kind)
+        assertEquals("La boutique a refusé la commande" to "Commande annulée. Le paiement a été confirmé.",
+            declined.localizedNotice(AppLanguage.French))
+        val missed = requireNotNull(expired.merchantResponseAlert())
+        assertEquals(CustomerMerchantResponseKind.Expired, missed.kind)
+        assertEquals("Shop confirmation expired" to "Sequo is reviewing the order. Payment was confirmed.",
+            missed.localizedNotice(AppLanguage.English))
+        assertNull(expired.copy(payload = """{"orderId":"fixture-open-order"}""").merchantResponseAlert())
+        assertNull(expired.copy(appFamily = "SEQUO_MERCHANT").merchantResponseAlert())
+    }
+
+    @Test fun recordedCancellationAndReviewHaveDistinctLocalizedPaymentCopy() {
+        val cancellation = CustomerInboxMessage("notice-cancelled", account, "SEQUO_CUSTOMER", "MERCHANT_CANCELLED_ORDER",
+            "INFO", "Fixture cancellation", "Fixture body", "2026-12-11T09:00:00Z",
+            payload = """{"outcome":"CANCELLED","paymentStatus":"Validated","refundExecuted":false}""")
+        val review = cancellation.copy(eventType = "MERCHANT_CANCELLATION_REVIEW_REQUESTED",
+            payload = """{"outcome":"REVIEW_REQUESTED","paymentStatus":"Validated","refundExecuted":false}""")
+        val recorded = assertNotNull(cancellation.merchantResponseAlert())
+        val awaitingReview = assertNotNull(review.merchantResponseAlert())
+        assertEquals(CustomerMerchantResponseKind.Cancelled, recorded.kind)
+        assertEquals("The shop cancelled the order" to "Payment was confirmed. The cancellation did not issue a refund.",
+            recorded.localizedNotice(AppLanguage.English))
+        assertEquals(CustomerMerchantResponseKind.CancellationReview, awaitingReview.kind)
+        assertEquals("Demande d’annulation en cours d’examen" to
+            "Sequo examine la demande de la boutique. Le paiement a été confirmé et la demande n’a déclenché aucun remboursement.",
+            awaitingReview.localizedNotice(AppLanguage.French))
+        assertNull(review.copy(appFamily = "SEQUO_ADMIN").merchantResponseAlert())
+    }
+
     @Test fun leavingAccountDuringTokenReadCancelsBeforeAnyNetworkRequest() = runBlocking<Unit> {
         val started = CompletableDeferred<Unit>(); val token = CompletableDeferred<String>(); var calls = 0
         val client = CustomerInboxClient(account, { started.complete(Unit); token.await() }, { account }, http(MockEngine { calls++; respond("[]") }), base)

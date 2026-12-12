@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequo.core.catalog.catalogCameraVersion
 import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.model.SequoProduct
@@ -51,7 +52,7 @@ import sequo.shared.generated.resources.*
 @Composable
 internal fun ProductDetailHero(product: SequoProduct) {
     val sources = remember(product.id, product.imageUrl, product.imageUrls) { product.catalogPhotoSources() }
-    key(product.id, sources) {
+    key(product.id, sources, product.catalogCameraVersion) {
         ProductGallery(product, sources)
     }
 }
@@ -63,7 +64,7 @@ private fun ProductGallery(product: SequoProduct, sources: List<String>) {
     val photos = remember { mutableStateMapOf<String, CatalogPhotoState>() }
     LaunchedEffect(sources) {
         sources.forEach { source ->
-            launch { photos[source] = CatalogPhotoState(loadCatalogPhoto(product.id, source)) }
+            launch { photos[source] = CatalogPhotoState(loadCatalogPhoto(product.id, source, product.catalogCameraVersion)) }
         }
     }
     fun photoAt(source: String?): CatalogPhotoState =

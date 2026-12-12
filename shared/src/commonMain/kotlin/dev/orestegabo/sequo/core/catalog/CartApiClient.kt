@@ -2,29 +2,51 @@ package dev.orestegabo.sequo.core.catalog
 
 import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
+import dev.orestegabo.sequo.core.network.defaultNetworkJson
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
 import dev.orestegabo.sequo.model.ProductOptionSelection
+import dev.orestegabo.sequo.logic.normalizedPreparationNote
 import dev.orestegabo.sequo.model.ProductOptionGroup
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.encodeURLPathPart
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+
+internal class MerchantNotAcceptingOrders(cause: SequoApiException) : Exception(cause)
+
+@Serializable
+private data class CartQuoteRejection(val code: String)
 
 internal class CartApiClient(private val client: HttpClient = createSequoHttpClient()) {
     suspend fun cart(token: String): CartSnapshot = client.get("/api/cart") { bearerAuth(token) }.body()
 
-    suspend fun put(token: String, productId: String, quantity: Int, selections: List<ProductOptionSelection>, bargainingThreadId: String? = null): CartSnapshot =
-        client.put("/api/cart/items") {
-            bearerAuth(token)
-            setBody(CartItemRequest(productId, quantity, selections, bargainingThreadId))
-        }.body()
+    suspend fun put(
+        token: String,
+        productId: String,
+        quantity: Int,
+        selections: List<ProductOptionSelection>,
+        bargainingThreadId: String? = null,
+        preparationNote: String? = null,
+    ): CartSnapshot = client.put("/api/cart/items") {
+        bearerAuth(token)
+        setBody(CartItemRequest(productId, quantity, selections, bargainingThreadId, preparationNote.normalizedPreparationNote()))
+    }.body()
 
     suspend fun saveAddress(token: String, id: String?, address: DeliveryAddressInput): SavedDeliveryAddress =
         (if (id == null) client.post("/api/customer/addresses") { bearerAuth(token); setBody(address) }
@@ -60,13 +82,21 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
         relayPointId: String? = null,
         deliveryMode: String? = null,
         redeemLoyaltyPoints: Boolean = false,
-    ): CartQuote = client.get("/api/cart/quote") {
-        bearerAuth(token)
-        addressId?.let { parameter("addressId", it) }
-        relayPointId?.let { parameter("relayPointId", it) }
-        deliveryMode?.let { parameter("deliveryMode", it) }
-        if (redeemLoyaltyPoints) parameter("redeemLoyaltyPoints", true)
-    }.body<CartQuote>().copy(redeemLoyaltyPoints = redeemLoyaltyPoints)
+    ): CartQuote = try {
+        client.get("/api/cart/quote") {
+            bearerAuth(token)
+            addressId?.let { parameter("addressId", it) }
+            relayPointId?.let { parameter("relayPointId", it) }
+            deliveryMode?.let { parameter("deliveryMode", it) }
+            if (redeemLoyaltyPoints) parameter("redeemLoyaltyPoints", true)
+        }.body<CartQuote>().copy(redeemLoyaltyPoints = redeemLoyaltyPoints)
+    } catch (error: SequoApiException) {
+        val code = error.responseBody?.let { body ->
+            runCatching { defaultNetworkJson.decodeFromString<CartQuoteRejection>(body).code }.getOrNull()
+        }
+        if (error.statusCode == 400 && code == "merchant_not_accepting_orders") throw MerchantNotAcceptingOrders(error)
+        throw error
+    }
 
     suspend fun loyalty(token: String): LoyaltyBalance? = try {
         client.get("/api/customer/loyalty") { bearerAuth(token) }.body()
@@ -125,6 +155,71 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
     suspend fun orders(token: String): List<CustomerOrderDetails> =
         client.get("/api/orders") { bearerAuth(token) }.body()
 
+    suspend fun confirmCustomerPickup(token: String, orderId: String, key: String): CustomerPickupOutcome {
+        val order = orderId.encodeURLPathPart()
+        try {
+            val response = client.post("/api/orders/$order/pickup-confirmations") {
+                bearerAuth(token)
+                expectSuccess = false
+                contentType(ContentType.Application.Json)
+                setBody(CustomerPickupRequest(key))
+            }
+            if (response.status.isSuccess() && response.body<CustomerPickupReceipt>().matches(orderId)) {
+                return CustomerPickupOutcome.Confirmed
+            }
+            if (response.status.value in setOf(400, 401, 403, 404, 409)) return CustomerPickupOutcome.Changed
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A response or response body may be lost after the server commits the confirmation.
+        }
+        return checkCustomerPickup(token, orderId)
+    }
+
+    suspend fun checkCustomerPickup(token: String, orderId: String): CustomerPickupOutcome = try {
+        val order = orderId.encodeURLPathPart()
+        val receipts = client.get("/api/orders/$order/pickup-confirmations") {
+            bearerAuth(token)
+            header(HttpHeaders.CacheControl, "no-store")
+        }.body<List<CustomerPickupReceipt>>()
+        when {
+            receipts.isEmpty() -> CustomerPickupOutcome.NoReceipt
+            receipts.all { it.matches(orderId) } -> CustomerPickupOutcome.Confirmed
+            else -> CustomerPickupOutcome.Unconfirmed
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        CustomerPickupOutcome.Unconfirmed
+    }
+
+    suspend fun deliveryPin(token: String, orderId: String, deliveryCode: String): CustomerDeliveryPin {
+        val order = orderId.encodeURLPathPart()
+        val delivery = deliveryCode.encodeURLPathPart()
+        val response = client.post("/api/orders/$order/deliveries/$delivery/delivery-pin") {
+            bearerAuth(token)
+            header(HttpHeaders.CacheControl, "no-store")
+            expectSuccess = false
+        }
+        if (response.status == HttpStatusCode.Conflict) {
+            val code = try {
+                response.body<DeliveryPinRejection>().code
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            throw CustomerDeliveryPinUnavailable(
+                supportRequired = code in setOf("delivery_pin_managed_by_support", "delivery_pin_attempts_exhausted"),
+            )
+        }
+        if (response.status == HttpStatusCode.NotFound) throw CustomerDeliveryPinUnavailable()
+        check(response.status == HttpStatusCode.OK) { "Could not load delivery PIN." }
+        return response.body<CustomerDeliveryPin>().also { credential ->
+            check(credential.pin.matches(Regex("[0-9]{6}"))) { "Invalid delivery PIN response." }
+        }
+    }
+
     suspend fun relayPickups(token: String, orderId: String): List<CustomerRelayPickup> =
         client.get("/api/orders/$orderId/relay-pickups") { bearerAuth(token) }.body()
 
@@ -173,7 +268,13 @@ private data class CartSaveForLaterRequest(val savedForLater: Boolean)
 private data class CartBatchSaveForLaterRequest(val itemIds: List<String>, val savedForLater: Boolean)
 
 @Serializable
-private data class CartItemRequest(val productId: String, val quantity: Int, val selections: List<ProductOptionSelection>, val bargainingThreadId: String? = null)
+private data class CartItemRequest(
+    val productId: String,
+    val quantity: Int,
+    val selections: List<ProductOptionSelection>,
+    val bargainingThreadId: String? = null,
+    val preparationNote: String? = null,
+)
 
 @Serializable
 internal data class CartSnapshot(
@@ -193,11 +294,14 @@ internal data class CartSnapshot(
         selections: List<ProductOptionSelection>,
         bargainingThreadId: String? = null,
         includeSaved: Boolean = false,
+        preparationNote: String? = null,
     ): CartLine? {
         val choices = selections.associate { it.groupId to it.optionIds }
+        val note = preparationNote.normalizedPreparationNote()
         val lines = if (includeSaved) items + savedItems else items
         return lines.firstOrNull { line ->
-            line.product.id == productId && line.bargainingThreadId == bargainingThreadId && line.selections.associate { it.groupId to it.optionIds } == choices
+            line.product.id == productId && line.bargainingThreadId == bargainingThreadId &&
+                line.preparationNote == note && line.selections.associate { it.groupId to it.optionIds } == choices
         }
     }
 }
@@ -215,6 +319,9 @@ internal data class CartLine(
     val negotiatedPriceExpiresAt: String? = null,
     val unavailableReason: String? = null,
     val relayRestriction: String? = null,
+    val preparationNote: String? = null,
+    val unavailabilityCode: String? = null,
+    val unavailableOptionIds: List<String> = emptyList(),
 )
 
 @Serializable
@@ -278,6 +385,17 @@ internal data class CheckoutSummary(
     val testOrder: Boolean = false,
 )
 
+internal enum class CustomerPickupOutcome { Confirmed, NoReceipt, Unconfirmed, Changed }
+
+@Serializable
+private data class CustomerPickupRequest(val idempotencyKey: String)
+
+@Serializable
+private data class CustomerPickupReceipt(val orderId: String, val confirmedAt: String, val orderStatus: String) {
+    fun matches(expectedOrderId: String): Boolean = orderId == expectedOrderId && confirmedAt.isNotBlank() &&
+        orderStatus in setOf("DELIVERED", "RETURN_REQUESTED", "REFUNDED")
+}
+
 @Serializable
 internal data class CustomerOrderDetails(
     val order: CustomerOrder,
@@ -285,6 +403,8 @@ internal data class CustomerOrderDetails(
     val deliveries: List<CustomerDeliveryTracking> = emptyList(),
     val merchantSubOrders: List<CustomerMerchantSubOrder> = emptyList(),
     val timeline: List<CustomerOrderTimelineEvent> = emptyList(),
+    val orderUnderReview: Boolean? = null,
+    val refundStatus: String? = null,
 )
 
 @Serializable
@@ -292,6 +412,12 @@ internal data class CustomerMerchantSubOrder(
     val status: String,
     val preparingAt: String? = null,
     val packedReadyAt: String? = null,
+    val packageCount: Int? = null,
+    val merchantId: String? = null,
+    val acceptedAt: String? = null,
+    val handedToCourierAt: String? = null,
+    val responseState: String? = null,
+    val cancellationReviewPending: Boolean? = null,
 )
 
 @Serializable
@@ -312,7 +438,16 @@ internal data class CustomerDeliveryTracking(
     val acceptedAt: String? = null,
     val pickupAt: String? = null,
     val deliveredAt: String? = null,
+    val merchantId: String? = null,
 )
+
+@Serializable
+internal class CustomerDeliveryPin(val pin: String, val expiresAt: String)
+
+internal class CustomerDeliveryPinUnavailable(val supportRequired: Boolean = false) : Exception()
+
+@Serializable
+private class DeliveryPinRejection(val code: String)
 
 @Serializable
 internal data class RelayDestination(val id: String, val name: String, val city: String? = null,
@@ -335,7 +470,14 @@ internal data class CustomerOrder(
 )
 
 @Serializable
-internal data class OrderedProduct(val productName: String, val quantity: Int, val optionLabel: String? = null)
+internal data class OrderedProduct(
+    val productName: String,
+    val quantity: Int,
+    val optionLabel: String? = null,
+    val preparationNote: String? = null,
+    val sellerId: String? = null,
+    val sellerName: String? = null,
+)
 
 
 @Serializable

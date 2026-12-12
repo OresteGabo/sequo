@@ -1,14 +1,22 @@
 package dev.orestegabo.sequo.core.catalog
 
 import dev.orestegabo.sequo.model.SequoProductListing
+import dev.orestegabo.sequo.reference.HumanReference
+import dev.orestegabo.sequo.reference.PublicReferenceKind
 
 /** Searches only the current server catalog and retains its product and seller identity. */
 internal fun CatalogSnapshot.searchProducts(query: String): List<SequoProductListing> {
     val terms = query.searchText().split(' ').filter(String::isNotBlank)
     if (terms.isEmpty()) return emptyList()
+    val reference = catalogPublicReference(query)
     return products.mapNotNull { record ->
         val shop = record.shop ?: return@mapNotNull null
         if (record.product.id.isBlank()) return@mapNotNull null
+        if (reference != null) {
+            return@mapNotNull if (record.product.publicReference == reference || shop.publicReference == reference) {
+                SequoProductListing(shop, record.product)
+            } else null
+        }
         val category = categories.firstOrNull { it.key == record.category }
         val searchable = listOfNotNull(
             record.product.name, record.product.detail, record.product.label,
@@ -19,6 +27,9 @@ internal fun CatalogSnapshot.searchProducts(query: String): List<SequoProductLis
         if (terms.all(searchable::contains)) SequoProductListing(shop, record.product) else null
     }.distinctBy { it.product.id }
 }
+
+internal fun catalogPublicReference(input: String): String? = HumanReference.normalize(input)
+    ?.takeIf { it.first() == PublicReferenceKind.PRODUCT.prefix || it.first() == PublicReferenceKind.MERCHANT.prefix }
 
 internal fun String.searchText(): String = buildString {
     this@searchText.lowercase().forEach { character ->

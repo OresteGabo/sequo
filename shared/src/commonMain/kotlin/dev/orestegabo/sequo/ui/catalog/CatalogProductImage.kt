@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequo.core.catalog.catalogCameraVersion
 import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
 import dev.orestegabo.sequo.core.catalog.catalogPhotoRequestUrl
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
@@ -33,6 +34,7 @@ import io.ktor.http.ContentType
 import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.readByteArray
+import kotlin.time.Instant
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import sequo.shared.generated.resources.Res
 import sequo.shared.generated.resources.photo_gallery_unavailable
@@ -53,7 +55,7 @@ internal fun CatalogProductImage(
         product.catalogPhotoSources().firstOrNull()
     }
     ProductPhotoPreview(
-        photo = rememberCatalogPhoto(product.id, source),
+        photo = rememberCatalogPhoto(product.id, source, product.catalogCameraVersion),
         modifier = modifier,
         contentScale = contentScale,
         description = contentDescription,
@@ -90,17 +92,20 @@ internal fun ProductPhotoPreview(
 }
 
 @Composable
-internal fun rememberCatalogPhoto(productId: String, source: String?): CatalogPhotoState {
-    val url = catalogPhotoRequestUrl(productId, source)
-    val photo = remember(productId, url) { mutableStateOf(CatalogPhotoState(loading = url != null)) }
-    LaunchedEffect(productId, url) {
+internal fun rememberCatalogPhoto(productId: String, source: String?, cameraVersion: Instant? = null): CatalogPhotoState =
+    rememberCatalogImage(catalogPhotoRequestUrl(productId, source, cameraVersion))
+
+@Composable
+internal fun rememberCatalogImage(url: String?): CatalogPhotoState {
+    val photo = remember(url) { mutableStateOf(CatalogPhotoState(loading = url != null)) }
+    LaunchedEffect(url) {
         if (url != null) photo.value = CatalogPhotoState(fetchCatalogPhoto(url))
     }
     return photo.value
 }
 
-internal suspend fun loadCatalogPhoto(productId: String, source: String): ImageBitmap? =
-    catalogPhotoRequestUrl(productId, source)?.let { fetchCatalogPhoto(it) }
+internal suspend fun loadCatalogPhoto(productId: String, source: String, cameraVersion: Instant?): ImageBitmap? =
+    catalogPhotoRequestUrl(productId, source, cameraVersion)?.let { fetchCatalogPhoto(it) }
 
 private suspend fun fetchCatalogPhoto(url: String): ImageBitmap? = try {
     catalogImages.prepareGet(url) { accept(ContentType.Image.Any) }.execute { response ->

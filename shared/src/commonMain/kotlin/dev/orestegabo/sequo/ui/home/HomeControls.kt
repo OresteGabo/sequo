@@ -181,11 +181,18 @@ private fun ProductPromoCard(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    PromoPrice(promo.product, onNegotiateClick)
-                    ProductDiscountBadge(promo.product, compact = true, onDark = true)
-                    Spacer(Modifier.weight(1f))
-                    SequoTinyButton(appText(Res.string.home_add),
-                        if (promo.product.customizations.isEmpty()) ({ onAddProduct(promo.product.id) }) else onProductClick)
+                    if (promo.product.availableForPurchase) {
+                        PromoPrice(promo.product, onNegotiateClick)
+                        ProductDiscountBadge(promo.product, compact = true, onDark = true)
+                        Spacer(Modifier.weight(1f))
+                        SequoTinyButton(appText(Res.string.home_add),
+                            if (!promo.product.needsDetailsBeforeAdding) ({ onAddProduct(promo.product.id) }) else onProductClick)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            ProductAvailabilityLabel(promo.product, onDark = true)
+                            if (promo.product.isNegotiable) PromoPrice(promo.product, onNegotiateClick)
+                        }
+                    }
                 }
             }
             PhotoAuthenticityBadge(promo.product, compact = true, onDark = true,

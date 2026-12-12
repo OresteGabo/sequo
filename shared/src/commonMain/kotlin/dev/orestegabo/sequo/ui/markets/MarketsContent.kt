@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -228,6 +229,7 @@ private fun MarketCategoryRail(
 internal fun MarketShopDirectory(
     catalog: CatalogSnapshot,
     initialArea: String?,
+    onRefresh: () -> Unit,
     onShopSelected: (SequoShop) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -279,6 +281,9 @@ internal fun MarketShopDirectory(
                     MarketDirectorySortMenu(sort) {
                         sortName = it.name
                         listState.requestScrollToItem(0)
+                    }
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Filled.Refresh, contentDescription = appText(Res.string.cart_refresh))
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

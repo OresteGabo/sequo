@@ -4,10 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -19,11 +21,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
@@ -33,10 +44,20 @@ import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.feature.settings.AppLanguage
 import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
+import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.model.SequoProductListing
 import dev.orestegabo.sequo.model.SequoShop
 import dev.orestegabo.sequo.ui.catalog.ShopSummaryRow
+import dev.orestegabo.sequo.ui.components.EmptyStateVisual
+import dev.orestegabo.sequo.ui.components.SequoEmptyState
+import dev.orestegabo.sequo.ui.components.SequoErrorKind
+import dev.orestegabo.sequo.ui.components.SequoErrorPanel
 import dev.orestegabo.sequo.ui.home.FlashProductCard
+import kotlinx.coroutines.CancellationException
+import sequo.shared.generated.resources.Res
+import sequo.shared.generated.resources.cart_refresh
+import sequo.shared.generated.resources.catalog_shop_unavailable
+import sequo.shared.generated.resources.catalog_shop_unavailable_detail
 
 @Composable
 internal fun MarketRecommendations(
@@ -111,13 +132,47 @@ internal fun MarketNeighborhoods(areas: List<String>, onAreaSelected: (String) -
 
 @Composable
 internal fun MarketShopCatalog(
-    shop: SequoShop,
+    cachedShop: SequoShop,
+    loadShop: suspend (String) -> SequoShop?,
     onAddProduct: (String) -> Unit,
     onProductSelected: (SequoProductListing) -> Unit,
+    onReload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val shopId = cachedShop.id
+    var shop by remember(shopId) { mutableStateOf(cachedShop.takeIf { shopId == null }) }
+    var loading by remember(shopId) { mutableStateOf(shopId != null) }
+    var failed by remember(shopId) { mutableStateOf(false) }
+    LaunchedEffect(shopId) {
+        if (shopId == null) return@LaunchedEffect
+        try {
+            shop = loadShop(shopId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+    val confirmedShop = shop
+    when {
+        loading -> {
+            BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            return
+        }
+        failed -> {
+            SequoErrorPanel(SequoErrorKind.Server, modifier.padding(SequoDesign.ScreenGutter), onRetry = onReload)
+            return
+        }
+        confirmedShop == null -> {
+            SequoEmptyState(visual = EmptyStateVisual.Catalog, title = appText(Res.string.catalog_shop_unavailable),
+                detail = appText(Res.string.catalog_shop_unavailable_detail), actionLabel = appText(Res.string.cart_refresh), onAction = onReload)
+            return
+        }
+    }
     val french = LocalAppLanguage.current == AppLanguage.French
-    val count = shop.products.size
+    val count = confirmedShop.products.size
     val productCount = if (french) {
         if (count < 2) "$count produit" else "$count produits"
     } else {
@@ -131,26 +186,36 @@ internal fun MarketShopCatalog(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            ShopSummaryRow(shop.copy(openStatus = shop.openStatus?.let { marketAvailability(it, french) }))
+            ShopSummaryRow(
+                shop = confirmedShop.copy(openStatus = marketShopOrdersLabel(confirmedShop)),
+                showPublicDetails = true,
+            )
         }
-        item(span = { GridItemSpan(maxLineSpan) }) { MarketSectionTitle(productCount) }
-        items(shop.products, key = { it.id }) { product ->
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                MarketSectionTitle(productCount, Modifier.weight(1f))
+                IconButton(onClick = onReload) {
+                    Icon(Icons.Filled.Refresh, contentDescription = appText(Res.string.cart_refresh))
+                }
+            }
+        }
+        items(confirmedShop.products, key = { it.id }) { product ->
             FlashProductCard(
-                shop = shop,
+                shop = confirmedShop,
                 product = product,
                 onAddProduct = onAddProduct,
-                onNegotiateClick = { onProductSelected(SequoProductListing(shop, product)) },
-                onProductClick = { onProductSelected(SequoProductListing(shop, product)) },
+                onNegotiateClick = { onProductSelected(SequoProductListing(confirmedShop, product)) },
+                onProductClick = { onProductSelected(SequoProductListing(confirmedShop, product)) },
             )
         }
     }
 }
 
 @Composable
-private fun MarketSectionTitle(title: String) {
+private fun MarketSectionTitle(title: String, modifier: Modifier = Modifier) {
     Text(
         title,
-        modifier = Modifier.semantics { heading() },
+        modifier = modifier.semantics { heading() },
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.Bold,
     )

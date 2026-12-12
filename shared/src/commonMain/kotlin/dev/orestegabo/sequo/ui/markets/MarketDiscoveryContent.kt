@@ -58,10 +58,13 @@ import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.model.SequoProduct
 import dev.orestegabo.sequo.model.SequoShop
 import dev.orestegabo.sequo.ui.catalog.CatalogProductImage
+import dev.orestegabo.sequo.ui.catalog.ShopLogo
 import dev.orestegabo.sequo.ui.catalog.ShopProductPhotoStack
 import dev.orestegabo.sequo.ui.catalog.shopPreviewPhotos
 import sequo.shared.generated.resources.Res
 import sequo.shared.generated.resources.home_see_all
+import sequo.shared.generated.resources.catalog_shop_not_accepting_orders
+import sequo.shared.generated.resources.market_open_now
 
 @Composable
 internal fun MarketDiscoveryContent(
@@ -229,7 +232,10 @@ internal fun MarketStorefrontCard(
             val compact = maxWidth < 300.dp
             if (largeText && photos.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MarketStorefrontInfo(shop, french)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ShopLogo(shop, Modifier.size(36.dp), showFallback = false)
+                        MarketStorefrontInfo(shop, french, Modifier.weight(1f))
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -245,6 +251,7 @@ internal fun MarketStorefrontCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    ShopLogo(shop, Modifier.size(36.dp), showFallback = false)
                     MarketStorefrontInfo(shop, french, Modifier.weight(1f))
                     if (photos.isNotEmpty()) ShopProductPhotoStack(photos, if (compact) 36.dp else 46.dp)
                     Icon(
@@ -264,7 +271,7 @@ internal fun MarketStorefrontCard(
 private fun MarketStorefrontInfo(shop: SequoShop, french: Boolean, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val location = shop.area?.trim()?.takeIf(String::isNotEmpty)
-    val availability = shop.openStatus?.trim()?.takeIf(String::isNotEmpty)
+    val availability = marketShopOrdersLabel(shop)
     val rating = shop.rating?.trim()?.replace(',', '.')
         ?.takeIf { it.toDoubleOrNull()?.let { value -> value in 0.0..5.0 } == true }
         ?.let { if (french) it.replace('.', ',') else it }
@@ -304,7 +311,7 @@ private fun MarketStorefrontInfo(shop: SequoShop, french: Boolean, modifier: Mod
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(5.dp).background(statusColor, CircleShape))
                         Text(
-                            marketAvailability(it, french),
+                            it,
                             style = MaterialTheme.typography.labelMedium,
                             color = statusColor,
                         )
@@ -312,6 +319,18 @@ private fun MarketStorefrontInfo(shop: SequoShop, french: Boolean, modifier: Mod
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun marketShopOrdersLabel(shop: SequoShop): String? {
+    val french = LocalAppLanguage.current == AppLanguage.French
+    val status = shop.openStatus?.trim()?.takeIf(String::isNotEmpty)
+    return when (shop.canAcceptOrders) {
+        false -> appText(Res.string.catalog_shop_not_accepting_orders)
+        true -> status?.takeIf { shop.copy(canAcceptOrders = null).marketShopIsOpen() }
+            ?.let { marketAvailability(it, french) } ?: appText(Res.string.market_open_now)
+        null -> status?.let { marketAvailability(it, french) }
     }
 }
 

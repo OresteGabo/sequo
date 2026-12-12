@@ -1,8 +1,15 @@
 package dev.orestegabo.sequo
 
 import dev.orestegabo.sequo.core.catalog.CatalogApiClient
+import dev.orestegabo.sequo.core.catalog.StorefrontPhotoKind
+import dev.orestegabo.sequo.core.catalog.catalogCameraVersion
+import dev.orestegabo.sequo.core.catalog.catalogPhotoRequestUrl
 import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
+import dev.orestegabo.sequo.core.catalog.marketShopDirectory
 import dev.orestegabo.sequo.core.catalog.searchProducts
+import dev.orestegabo.sequo.core.catalog.storefrontPhotoUrl
+import dev.orestegabo.sequo.core.network.NetworkConfig
+import dev.orestegabo.sequo.ui.markets.marketKey
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -20,10 +27,13 @@ class CatalogApiClientTest {
       "merchants":[{"id":"merchant-new","name":"Vraie boutique","status":"ACTIVE"$extra,"products":[$merchantProducts]}],
       "products":[$globalProducts]
     }"""
-    private suspend fun <T> withCatalog(payload: String, test: suspend (CatalogApiClient) -> T): T {
+    private suspend fun <T> withCatalog(payload: String, test: suspend (CatalogApiClient) -> T): T =
+        withCatalog({ payload }, test)
+
+    private suspend fun <T> withCatalog(payload: () -> String, test: suspend (CatalogApiClient) -> T): T {
         val http = HttpClient(MockEngine { request ->
             assertEquals("/api/catalog/home", request.url.encodedPath)
-            respond(payload, HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+            respond(payload(), HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
         }) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } }
         return try { test(CatalogApiClient(http)) } finally { http.close() }
     }
@@ -56,6 +66,89 @@ class CatalogApiClientTest {
         }
     }
 
+    @Test fun replacingCameraPhotoChangesCardAndDetailRequestForTheSameServerPath() = runBlocking {
+        val cover = "/api/catalog/products/product-new/image"
+        val supplement = "https://fixtures.invalid/bottle-side.jpg"
+        fun photo(capturedAt: String) = product.dropLast(1) +
+            ""","imageUrl":"$cover","cameraVerified":true,"capturedAtLabel":"$capturedAt","imageUrls":["$supplement"]}"""
+        var listed = photo("2026-11-09T12:00:00Z")
+        withCatalog({ response(merchantProducts = listed, globalProducts = listed) }) { client ->
+            val before = client.home().products.single().product
+            listed = photo("2026-11-09T12:01:00Z")
+            val after = client.home().shops.single().products.single()
+            assertEquals(listOf(cover, supplement), before.catalogPhotoSources())
+            assertEquals(before.catalogPhotoSources(), after.catalogPhotoSources())
+            val base = NetworkConfig.BaseUrl.trimEnd('/') + cover
+            assertEquals("$base?v=1794225600.0", catalogPhotoRequestUrl(before.id, cover, before.catalogCameraVersion))
+            assertEquals("$base?v=1794225660.0", catalogPhotoRequestUrl(after.id, cover, after.catalogCameraVersion))
+            assertEquals(supplement, catalogPhotoRequestUrl(after.id, supplement, after.catalogCameraVersion))
+            assertNull(catalogPhotoRequestUrl(after.id, "/api/catalog/products/other/image", after.catalogCameraVersion))
+        }
+    }
+
+    @Test fun catalogRefreshUsesTheServerSelectedCoverAndNewGalleryOrder() = runBlocking {
+        val front = "https://fixtures.invalid/bottle-front.jpg"
+        val side = "https://fixtures.invalid/bottle-side.jpg"
+        val label = "https://fixtures.invalid/bottle-label.jpg"
+        var orderedPhotos = listOf(front, side, label)
+        withCatalog({
+            val listing = genericGalleryProduct(orderedPhotos)
+            response(merchantProducts = listing, globalProducts = listing)
+        }) { client ->
+            val original = client.home()
+            assertEquals(front, original.products.single().product.catalogPhotoSources().first())
+            assertEquals(orderedPhotos, original.shops.single().products.single().catalogPhotoSources())
+
+            orderedPhotos = listOf(label, side, front)
+            val refreshed = client.home()
+            val cardProduct = refreshed.products.single().product
+            val detailProduct = refreshed.shops.single().products.single()
+            assertEquals(label, cardProduct.imageUrl)
+            assertEquals(label, cardProduct.catalogPhotoSources().first())
+            assertEquals(orderedPhotos, detailProduct.catalogPhotoSources())
+            assertFalse(cardProduct.isCameraVerified)
+            assertNull(detailProduct.catalogCameraVersion)
+            assertEquals("reference-bottle", detailProduct.productReference?.id)
+        }
+    }
+
+    @Test fun removingCoverKeepsTheRemainingOrderAndDoesNotInventVerification() = runBlocking {
+        val removedCover = "https://fixtures.invalid/bottle-front.jpg"
+        val cap = "https://fixtures.invalid/bottle-cap.jpg"
+        val label = "https://fixtures.invalid/bottle-label.jpg"
+        var orderedPhotos = listOf(removedCover, cap, label)
+        withCatalog({
+            val listing = genericGalleryProduct(orderedPhotos)
+            response(merchantProducts = listing, globalProducts = listing)
+        }) { client ->
+            assertEquals(removedCover, client.home().products.single().product.catalogPhotoSources().first())
+
+            orderedPhotos = listOf(cap, label)
+            val refreshed = client.home()
+            val cardProduct = refreshed.products.single().product
+            val detailProduct = refreshed.shops.single().products.single()
+            assertEquals(cap, cardProduct.catalogPhotoSources().first())
+            assertEquals(listOf(cap, label), detailProduct.catalogPhotoSources())
+            assertFalse(detailProduct.isCameraVerified)
+            assertNull(detailProduct.catalogCameraVersion)
+            assertEquals("reference-bottle", detailProduct.productReference?.id)
+
+            orderedPhotos = emptyList()
+            val emptyGallery = client.home().products.single().product
+            assertNull(emptyGallery.imageUrl)
+            assertTrue(emptyGallery.catalogPhotoSources().isEmpty())
+            assertFalse(emptyGallery.isCameraVerified)
+        }
+    }
+
+    private fun genericGalleryProduct(orderedPhotos: List<String>): String {
+        val cover = orderedPhotos.firstOrNull()?.let { "\"$it\"" } ?: "null"
+        val photos = orderedPhotos.joinToString(",") { "\"$it\"" }
+        return product.dropLast(1) + """,
+            "imageUrl":$cover,"imageUrls":[$photos],"cameraVerified":false,
+            "productReference":{"id":"reference-bottle","name":"Gourde publiée","category":"general"}}"""
+    }
+
     @Test fun oldCatalogResponsesKeepShowingTheirSinglePhoto() = runBlocking {
         val cover = "https://fixtures.invalid/bottle.jpg"
         val singlePhoto = product.dropLast(1) + ""","imageUrl":"$cover"}"""
@@ -74,12 +167,51 @@ class CatalogApiClientTest {
             assertEquals("Vraie boutique", shop.name)
             assertNull(shop.area); assertNull(shop.kind); assertNull(shop.distanceKm); assertNull(shop.eta)
             assertNull(shop.rating); assertNull(shop.openStatus); assertNull(shop.photoStatus); assertNull(shop.consolidation)
+            assertNull(shop.description); assertNull(shop.contactEmail); assertNull(shop.contactPhone)
+            assertNull(shop.logoUrl); assertNull(shop.coverUrl)
             val found = actual.searchProducts("gourde vraie boutique").single()
             assertSame(shop, found.shop)
             assertEquals("product-new", found.product.id)
             assertEquals("merchant-new", found.product.merchantId)
             assertEquals(2200, found.product.priceCfa)
             assertEquals("product-new", actual.featuredProductsFor("").single().second.id)
+        }
+    }
+
+    @Test fun storefrontRefreshUsesTheSameShopKeyAndDisplaysOnlyThatShopsApprovedDetails() = runBlocking {
+        val otherProduct = product.replace("product-new", "product-other").replace("merchant-new", "merchant-other")
+        val logo = "/api/catalog/merchant-images/merchant-new/logo/2ac58191-fcfc-49a6-8a7f-d39352e21490"
+        val cover = "/api/catalog/merchant-images/merchant-new/cover/2ac58191-fcfc-49a6-8a7f-d39352e21491"
+        var saved = false
+        withCatalog({
+            val name = if (saved) "Atelier Tokoin" else "Vraie boutique"
+            val details = if (saved) """,
+                "area":"Tokoin","description":"Sacs fabriqués sur place","contactEmail":"shop@example.test",
+                "contactPhone":"+22890000000","logoUrl":"$logo","coverUrl":"$cover"""" else ""
+            """{"merchants":[
+              {"id":"merchant-new","name":"$name","status":"ACTIVE"$details,"products":[$product]},
+              {"id":"merchant-other","name":"Autre boutique","status":"ACTIVE","products":[$otherProduct]}
+            ],"products":[$product,$otherProduct]}"""
+        }) { client ->
+            val original = client.home().marketShopDirectory().shops.single { it.name == "Vraie boutique" }
+            saved = true
+            val refreshed = client.home()
+            val selected = refreshed.marketShopDirectory(area = "Tokoin").shops.single()
+            val detail = refreshed.shops.single { it.marketKey == original.marketKey }
+            assertSame(selected, detail)
+            assertEquals("Atelier Tokoin", detail.name)
+            assertEquals("Sacs fabriqués sur place", detail.description)
+            assertEquals("shop@example.test", detail.contactEmail)
+            assertEquals("+22890000000", detail.contactPhone)
+            assertEquals(NetworkConfig.BaseUrl + logo, detail.storefrontPhotoUrl(StorefrontPhotoKind.Logo))
+            assertEquals(NetworkConfig.BaseUrl + cover, detail.storefrontPhotoUrl(StorefrontPhotoKind.Cover))
+            assertSame(detail, refreshed.searchProducts("gourde atelier tokoin").single().shop)
+            val unrelated = refreshed.shops.single { it.marketKey == "merchant-other" }
+            assertNull(unrelated.description)
+            assertNull(unrelated.contactPhone)
+            assertNull(unrelated.copy(logoUrl = logo).storefrontPhotoUrl(StorefrontPhotoKind.Logo))
+            assertNull(detail.copy(coverUrl = logo).storefrontPhotoUrl(StorefrontPhotoKind.Cover))
+            assertNull(detail.copy(logoUrl = "https://example.test/unapproved.jpg").storefrontPhotoUrl(StorefrontPhotoKind.Logo))
         }
     }
 

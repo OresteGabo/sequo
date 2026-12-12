@@ -53,7 +53,7 @@ import kotlin.time.Instant
 internal fun OrderTrackingSummary(progress: OrderTrackingProgress) {
     val notice = progress.notice
     if (notice != null) {
-        OrderTrackingNoticeCard(notice)
+        OrderTrackingNoticeCard(notice, progress.merchantResponseUnderReview)
         return
     }
 
@@ -122,7 +122,7 @@ internal fun OrderTrackingTimeline(progress: OrderTrackingProgress, showTitle: B
     val currentIndex = progress.steps.indexOfFirst { it.stage == progress.current }
     val notice = progress.notice
     val steps = if (notice == null) progress.steps else progress.steps.take(currentIndex + 1)
-    val finished = progress.current == OrderTrackingStage.Delivered || progress.current == OrderTrackingStage.Collected
+    val finished = progress.steps.lastOrNull()?.stage == progress.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (showTitle) {
             Text(
@@ -132,7 +132,7 @@ internal fun OrderTrackingTimeline(progress: OrderTrackingProgress, showTitle: B
                 fontWeight = FontWeight.Bold,
             )
         }
-        if (notice != null) OrderTrackingNoticeCard(notice)
+        if (notice != null) OrderTrackingNoticeCard(notice, progress.merchantResponseUnderReview)
         Column {
             steps.forEachIndexed { index, step ->
                 OrderTrackingTimelineRow(
@@ -141,6 +141,39 @@ internal fun OrderTrackingTimeline(progress: OrderTrackingProgress, showTitle: B
                     completed = index < currentIndex || (index == currentIndex && (notice != null || finished)),
                     hasPrevious = index > 0,
                     hasNext = index < steps.lastIndex,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OrderTrackingParts(parts: List<OrderTrackingPart>) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = appText(Res.string.orders_tracking_shop_packages),
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        parts.forEach { part ->
+            val status = when (part.notice) {
+                OrderTrackingNotice.MerchantRefused -> Res.string.orders_tracking_part_refused
+                OrderTrackingNotice.Cancelled -> Res.string.orders_tracking_part_cancelled
+                null -> part.stage.label
+                else -> part.notice.label
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    part.sellerName ?: appText(Res.string.orders_tracking_shop_package),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    appText(status),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
         }
@@ -239,9 +272,17 @@ private fun OrderTrackingTimelineRow(
 }
 
 @Composable
-private fun OrderTrackingNoticeCard(notice: OrderTrackingNotice) {
+private fun OrderTrackingNoticeCard(notice: OrderTrackingNotice, responseUnderReview: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val error = notice == OrderTrackingNotice.DeliveryProblem || notice == OrderTrackingNotice.Cancelled
+    val error = notice.isMerchantResponse || notice in setOf(
+        OrderTrackingNotice.DeliveryProblem, OrderTrackingNotice.Cancelled, OrderTrackingNotice.MerchantCancelled,
+    )
+    val detail = when {
+        notice == OrderTrackingNotice.MerchantCancelled -> Res.string.orders_tracking_paid
+        notice == OrderTrackingNotice.MerchantCancellationReview -> Res.string.orders_tracking_merchant_review
+        notice.isMerchantResponse -> if (responseUnderReview) Res.string.orders_tracking_merchant_review else Res.string.orders_tracking_merchant_cancelled
+        else -> null
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -256,14 +297,19 @@ private fun OrderTrackingNoticeCard(notice: OrderTrackingNotice) {
             Icon(
                 imageVector = when (notice) {
                     OrderTrackingNotice.DeliveryProblem -> Icons.Outlined.ErrorOutline
-                    OrderTrackingNotice.Cancelled -> Icons.Filled.Close
-                    OrderTrackingNotice.ReturnRequested -> Icons.Outlined.Schedule
+                    OrderTrackingNotice.Cancelled, OrderTrackingNotice.MerchantRefused, OrderTrackingNotice.MerchantCancelled -> Icons.Filled.Close
+                    OrderTrackingNotice.ReturnRequested, OrderTrackingNotice.MerchantConfirmationExpired,
+                    OrderTrackingNotice.MerchantCancellationReview, OrderTrackingNotice.OperationsReview,
+                    OrderTrackingNotice.RefundInstructionRecorded, OrderTrackingNotice.RefundUnconfirmed -> Icons.Outlined.Schedule
                     OrderTrackingNotice.Refunded -> Icons.Filled.Check
                 },
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
             )
-            Text(appText(notice.label), style = MaterialTheme.typography.labelLarge)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(appText(notice.label), style = MaterialTheme.typography.labelLarge)
+                detail?.let { Text(appText(it), style = MaterialTheme.typography.bodySmall) }
+            }
         }
     }
 }
@@ -278,11 +324,16 @@ private val OrderTrackingStage.label: StringResource
     get() = when (this) {
         OrderTrackingStage.Paid -> Res.string.orders_tracking_paid
         OrderTrackingStage.WaitingForSeller -> Res.string.orders_tracking_waiting_seller
+        OrderTrackingStage.SellerAccepted -> Res.string.orders_tracking_merchant_accepted
         OrderTrackingStage.Preparing -> Res.string.orders_tracking_preparing
         OrderTrackingStage.ReadyForRider -> Res.string.orders_tracking_ready_rider
         OrderTrackingStage.RiderAssigned -> Res.string.orders_tracking_rider_assigned
+        OrderTrackingStage.HandedOff -> Res.string.orders_tracking_handed_off
+        OrderTrackingStage.FinalCourierAssigned -> Res.string.orders_tracking_final_rider_assigned
         OrderTrackingStage.OnTheWay -> Res.string.orders_tracking_on_the_way
+        OrderTrackingStage.ReceivedAtSequo -> Res.string.orders_tracking_received_at_sequo
         OrderTrackingStage.ReadyAtRelay -> Res.string.orders_tracking_ready_at_relay
+        OrderTrackingStage.ReadyForCollection -> Res.string.orders_tracking_ready_for_collection
         OrderTrackingStage.Delivered -> Res.string.orders_delivered
         OrderTrackingStage.Collected -> Res.string.orders_tracking_collected
     }
@@ -290,17 +341,26 @@ private val OrderTrackingStage.label: StringResource
 private val OrderTrackingStage.icon: ImageVector
     get() = when (this) {
         OrderTrackingStage.Paid -> Icons.Outlined.CreditCard
-        OrderTrackingStage.WaitingForSeller, OrderTrackingStage.ReadyAtRelay -> Icons.Outlined.Storefront
+        OrderTrackingStage.WaitingForSeller, OrderTrackingStage.ReadyAtRelay, OrderTrackingStage.ReadyForCollection -> Icons.Outlined.Storefront
+        OrderTrackingStage.SellerAccepted -> Icons.Filled.Check
         OrderTrackingStage.Preparing, OrderTrackingStage.ReadyForRider -> Icons.Outlined.Inventory2
-        OrderTrackingStage.RiderAssigned, OrderTrackingStage.OnTheWay -> Icons.Outlined.LocalShipping
-        OrderTrackingStage.Delivered -> Icons.Filled.Check
+        OrderTrackingStage.RiderAssigned, OrderTrackingStage.HandedOff, OrderTrackingStage.FinalCourierAssigned,
+        OrderTrackingStage.OnTheWay -> Icons.Outlined.LocalShipping
+        OrderTrackingStage.Delivered, OrderTrackingStage.ReceivedAtSequo -> Icons.Filled.Check
         OrderTrackingStage.Collected -> Icons.Outlined.ShoppingBag
     }
 
-private val OrderTrackingNotice.label: StringResource
+internal val OrderTrackingNotice.label: StringResource
     get() = when (this) {
         OrderTrackingNotice.DeliveryProblem -> Res.string.orders_delivery_problem
         OrderTrackingNotice.Cancelled -> Res.string.orders_tracking_cancelled
+        OrderTrackingNotice.MerchantRefused -> Res.string.orders_tracking_merchant_refused
+        OrderTrackingNotice.MerchantConfirmationExpired -> Res.string.orders_tracking_merchant_expired
+        OrderTrackingNotice.MerchantCancelled -> Res.string.orders_tracking_merchant_cancelled_by_shop
+        OrderTrackingNotice.MerchantCancellationReview -> Res.string.orders_tracking_merchant_cancellation_review
+        OrderTrackingNotice.OperationsReview -> Res.string.orders_tracking_merchant_review
         OrderTrackingNotice.ReturnRequested -> Res.string.orders_return_requested
+        OrderTrackingNotice.RefundInstructionRecorded -> Res.string.orders_tracking_refund_instruction
+        OrderTrackingNotice.RefundUnconfirmed -> Res.string.orders_tracking_refund_unconfirmed
         OrderTrackingNotice.Refunded -> Res.string.orders_refunded
     }

@@ -75,7 +75,21 @@ internal data class SequoProduct(
     val productReference: SharedProductReference? = null,
     val hasKnownPrice: Boolean = true,
     val imageUrls: List<String> = emptyList(),
+    val preparationNotesAllowed: Boolean = false,
+    val outOfStock: Boolean = false,
+    val publicReference: String? = null,
+    val categoryKey: String? = null,
+    val canAcceptOrders: Boolean? = null,
 ) {
+    val needsDetailsBeforeAdding: Boolean
+        get() = customizations.isNotEmpty() || preparationNotesAllowed
+
+    val requiredChoicesUnavailable: Boolean
+        get() = customizations.any { group -> group.options.count { it.active } < group.minChoices }
+
+    val availableForPurchase: Boolean
+        get() = !outOfStock && !requiredChoicesUnavailable && canAcceptOrders != false
+
     val hasDiscount: Boolean
         get() = originalPriceCfa != null && originalPriceCfa > priceCfa
 }
@@ -92,6 +106,13 @@ internal data class SequoShop(
     val consolidation: String?,
     val products: List<SequoProduct>,
     val id: String? = null,
+    val description: String? = null,
+    val contactEmail: String? = null,
+    val contactPhone: String? = null,
+    val logoUrl: String? = null,
+    val coverUrl: String? = null,
+    val publicReference: String? = null,
+    val canAcceptOrders: Boolean? = null,
 )
 
 internal data class SequoProductListing(

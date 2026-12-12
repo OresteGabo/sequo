@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -69,10 +70,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.catalog.CartLine
 import dev.orestegabo.sequo.core.catalog.CartProduct
+import dev.orestegabo.sequo.core.catalog.catalogCameraVersion
 import dev.orestegabo.sequo.core.catalog.catalogPhotoRequestUrl
 import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
 import dev.orestegabo.sequo.feature.settings.appText
-import dev.orestegabo.sequo.logic.displayLabel
+import dev.orestegabo.sequo.logic.selectedProductOptionLabels
 import dev.orestegabo.sequo.logic.formatCfa
 import dev.orestegabo.sequo.model.SequoProduct
 import dev.orestegabo.sequo.model.SequoProductListing
@@ -97,16 +99,15 @@ internal fun CartLineCard(
     savedForLater: Boolean,
     onQuantity: (Int) -> Unit,
     onRemove: () -> Unit,
+    onChooseOptions: () -> Unit,
     onSetAside: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val canEdit = enabled && !pending
-    val options = line.selections.flatMap { selection ->
-        val group = line.product.customizations.firstOrNull { it.id == selection.groupId }
-            ?: return@flatMap emptyList()
-        group.options.filter { it.id in selection.optionIds }.map { it.displayLabel(group) }
-    }.joinToString()
+    val canChooseOptions = line.unavailabilityCode == "SELECTION_UNAVAILABLE" &&
+        line.product.customizations.none { group -> group.options.count { it.active } < group.minChoices }
+    val options = selectedProductOptionLabels(line.product.customizations, line.selections).joinToString()
     val metadata = listOfNotNull(listing?.shop?.name, options).filter(String::isNotBlank).joinToString(" • ")
     val itemDescription = listOf(line.product.name, options).filter(String::isNotBlank).joinToString(" · ")
     val amount = line.lineTotalCfa?.takeIf { line.available }
@@ -115,10 +116,11 @@ internal fun CartLineCard(
     val setAsideLabel = appText(if (savedForLater) Res.string.cart_move_to_cart else Res.string.cart_save_for_later)
     val setAsideIcon = if (savedForLater) Icons.Outlined.ShoppingCart else Icons.Outlined.BookmarkBorder
     val actionWidthPx = with(LocalDensity.current) { CartActionWidth.toPx() }
-    val anchors = remember(actionWidthPx) {
+    val canSetAside = !savedForLater || line.available
+    val anchors = remember(actionWidthPx, canSetAside) {
         DraggableAnchors {
             CartLineReveal.Closed at 0f
-            CartLineReveal.SetAside at -actionWidthPx
+            if (canSetAside) CartLineReveal.SetAside at -actionWidthPx
             CartLineReveal.Remove at actionWidthPx
         }
     }
@@ -176,7 +178,7 @@ internal fun CartLineCard(
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth()
-                                .padding(end = if (savedForLater) 0.dp else 36.dp)
+                                .padding(end = if (savedForLater || !line.available) 0.dp else 36.dp)
                                 .semantics(mergeDescendants = true) {
                                     if (!savedForLater && canEdit) {
                                         customActions = listOf(CustomAccessibilityAction(setAsideLabel) {
@@ -195,6 +197,10 @@ internal fun CartLineCard(
                             )
                             if (metadata.isNotBlank()) {
                                 Text(metadata, style = typography.bodySmall, color = colors.onSurfaceVariant)
+                            }
+                            line.preparationNote?.takeIf(String::isNotBlank)?.let { note ->
+                                Text(appText(Res.string.food_preparation_note_summary).replace("{note}", note),
+                                    style = typography.bodySmall, color = colors.onSurfaceVariant)
                             }
                         }
                         FlowRow(
@@ -226,7 +232,7 @@ internal fun CartLineCard(
                                     Text("×${line.quantity}", style = typography.bodySmall, color = colors.onSurfaceVariant)
                                 }
                             }
-                            if (savedForLater) {
+                            if (savedForLater && line.available) {
                                 SavedCartLineActions(
                                     moveLabel = setAsideLabel,
                                     removeLabel = "$removeLabel · $itemDescription",
@@ -235,7 +241,7 @@ internal fun CartLineCard(
                                     onMove = { performAction(onSetAside) },
                                     onRemove = { performAction(onRemove) },
                                 )
-                            } else {
+                            } else if (!savedForLater) {
                                 CartLineQuantity(
                                     quantity = line.quantity,
                                     itemDescription = itemDescription,
@@ -270,11 +276,29 @@ internal fun CartLineCard(
                     )
                 }
                 if (amount == null) {
-                    Text(
-                        appText(if (savedForLater) Res.string.product_option_unavailable else Res.string.cart_item_unavailable),
-                        style = typography.bodySmall,
-                        color = colors.error,
-                    )
+                    val message = when (line.unavailabilityCode) {
+                        "OUT_OF_STOCK" -> Res.string.catalog_product_sold_out
+                        "OFFER_UNAVAILABLE" -> Res.string.catalog_product_unavailable
+                        "SELECTION_UNAVAILABLE" -> Res.string.cart_stale_options
+                        else -> Res.string.cart_item_unavailable
+                    }
+                    Text(appText(message), style = typography.bodySmall, color = colors.error)
+                    val unavailableChoices = line.product.customizations.flatMap { group ->
+                        group.options.filter { it.id in line.unavailableOptionIds }.map { it.name }
+                    }
+                    if (unavailableChoices.isNotEmpty()) {
+                        Text(unavailableChoices.joinToString(), style = typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                    if (!line.available) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { performAction(onRemove) }, enabled = canEdit) { Text(removeLabel) }
+                            if (canChooseOptions) {
+                                TextButton(onClick = onChooseOptions, enabled = canEdit) {
+                                    Text(appText(Res.string.cart_choose_other_options))
+                                }
+                            }
+                        }
+                    }
                 }
                 if (!savedForLater && !line.available && line.bargainingThreadId != null) {
                     Text(
@@ -292,7 +316,7 @@ internal fun CartLineCard(
                     )
                 }
             }
-            if (!savedForLater) {
+            if (!savedForLater && line.available) {
                 IconButton(
                     onClick = { performAction(onRemove) },
                     enabled = canEdit,
@@ -359,7 +383,7 @@ private fun CartLineThumbnail(product: CartProduct, catalogProduct: SequoProduct
     ) {
         if (source != null) {
             ProductPhotoPreview(
-                photo = rememberCatalogPhoto(product.id, source),
+                photo = rememberCatalogPhoto(product.id, source, catalogProduct?.catalogCameraVersion),
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
                 description = null,

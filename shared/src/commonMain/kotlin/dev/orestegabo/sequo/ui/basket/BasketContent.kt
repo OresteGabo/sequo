@@ -48,6 +48,7 @@ import dev.orestegabo.sequo.core.catalog.CheckoutSummary
 import dev.orestegabo.sequo.core.catalog.DeliveryAddressInput
 import dev.orestegabo.sequo.core.catalog.DeliveryModeOffer
 import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
+import dev.orestegabo.sequo.core.catalog.MerchantNotAcceptingOrders
 import dev.orestegabo.sequo.core.catalog.RelayDestination
 import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.core.network.SequoApiException
@@ -56,6 +57,7 @@ import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.design.SequoPanel
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.logic.formatCfa
+import dev.orestegabo.sequo.logic.selectedProductOptionLabels
 import dev.orestegabo.sequo.model.SequoProductListing
 import dev.orestegabo.sequo.ui.components.EmptyStateVisual
 import dev.orestegabo.sequo.ui.components.SequoEmptyState
@@ -78,6 +80,7 @@ internal fun BasketContent(
     onRefresh: () -> Unit,
     onQuantity: (String, Int) -> Unit,
     onRemove: (String) -> Unit,
+    onChooseOptions: (CartLine, SequoProductListing?) -> Unit,
     onSetAside: (String, Boolean) -> Unit,
     onSetAsideBatch: suspend (List<String>, Boolean) -> Unit,
     loadAddresses: suspend () -> List<SavedDeliveryAddress>,
@@ -164,6 +167,7 @@ internal fun BasketContent(
     }
 
     val checkoutOpen = step != CheckoutStep.Cart
+    val hasUnavailableItems = (cart.items + cart.savedItems).any { !it.available }
     val homeOnlyItems = cart.items.filter { it.relayRestriction != null }
     val relayBlocked = homeOnlyItems.isNotEmpty()
     val itemsFromSplit = cart.savedItems.filter { it.id in splitLineIds }
@@ -230,9 +234,10 @@ internal fun BasketContent(
     var quote by remember(cart.items, quoteAddressId, addressRevision, relayPointId, relayPickup, deliveryMode, usePoints, quoteRefresh) {
         mutableStateOf<CartQuote?>(null)
     }
-    var quoteFailed by remember(quoteAddressId, relayPointId, relayPickup, deliveryMode, usePoints, quoteRefresh) {
-        mutableStateOf(false)
+    var quoteFailure by remember(quoteAddressId, relayPointId, relayPickup, deliveryMode, usePoints, quoteRefresh) {
+        mutableStateOf<QuoteFailure?>(null)
     }
+    val quoteFailed = quoteFailure != null
     var quoteLoading by remember { mutableStateOf(false) }
     LaunchedEffect(
         checkoutOpen, cart.items, quoteAddressId, addressRevision, relayPointId, relayPickup, deliveryMode,
@@ -242,12 +247,12 @@ internal fun BasketContent(
             (relayPickup && (relayBlocked || relayPointId == null))
         ) return@LaunchedEffect
         if (!selectedRelayAvailable) {
-            quoteFailed = true
+            quoteFailure = QuoteFailure.Unavailable
             return@LaunchedEffect
         }
         quote = null
         quoteLoading = true
-        quoteFailed = false
+        quoteFailure = null
         try {
             val refreshed = loadQuote(quoteAddressId, relayPointId, deliveryMode, usePoints)
             if (refreshed.testOrderAvailable) redeemLoyaltyPoints = false
@@ -255,8 +260,10 @@ internal fun BasketContent(
             modes = refreshed.availableDeliveryModes
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: MerchantNotAcceptingOrders) {
+            quoteFailure = QuoteFailure.MerchantPaused
         } catch (_: Exception) {
-            quoteFailed = true
+            quoteFailure = QuoteFailure.Unavailable
         } finally {
             quoteLoading = false
         }
@@ -285,7 +292,11 @@ internal fun BasketContent(
         }
     }
     val deliveryRetryAvailable = if (relayPickup) !relayBlocked && (quoteFailed || relaysFailed) else quoteFailed || addressesFailed
-    val quoteFailureMessage = if (relayPickup) Res.string.cart_relay_quote_failed else Res.string.cart_quote_failed
+    val quoteFailureMessage = when {
+        quoteFailure == QuoteFailure.MerchantPaused -> Res.string.cart_merchant_not_accepting_orders
+        relayPickup -> Res.string.cart_relay_quote_failed
+        else -> Res.string.cart_quote_failed
+    }
     val deliveryMessage = destinationMessage ?: when {
         quoteFailed -> quoteFailureMessage
         currentQuote == null -> Res.string.cart_updating_totals
@@ -401,15 +412,17 @@ internal fun BasketContent(
         }.toMap()
     }
     val lineContent: @Composable (CartLine, Boolean) -> Unit = { line, saved ->
+        val listing = detailsById[line.product.id]
         CartLineCard(
             line = line,
-            listing = detailsById[line.product.id],
+            listing = listing,
             enabled = editingEnabled,
             pending = line.id in pendingLineIds,
             updateFailed = line.id in failedLineIds,
             savedForLater = saved,
             onQuantity = { delta -> onQuantity(line.id, delta) },
             onRemove = { onRemove(line.id) },
+            onChooseOptions = { onChooseOptions(line, listing) },
             onSetAside = { onSetAside(line.id, !saved) },
         )
     }
@@ -463,15 +476,18 @@ internal fun BasketContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        if (failed || !cartAvailable) item {
+                        if (failed || !cartAvailable || hasUnavailableItems) item {
                             val message = when {
                                 failed -> Res.string.cart_load_failed
                                 cart.items.isEmpty() -> Res.string.cart_saved_only
-                                else -> Res.string.cart_review_unavailable
+                                !cartAvailable -> Res.string.cart_review_unavailable
+                                else -> null
                             }
                             Column(Modifier.padding(bottom = 8.dp)) {
-                                CheckoutMessage(appText(message), error = failed || cart.items.isNotEmpty())
-                                if (failed) TextButton(onClick = onRefresh, enabled = editingEnabled) {
+                                message?.let {
+                                    CheckoutMessage(appText(it), error = failed || cart.items.isNotEmpty())
+                                }
+                                if (failed || hasUnavailableItems) TextButton(onClick = onRefresh, enabled = editingEnabled) {
                                     Text(appText(Res.string.cart_refresh))
                                 }
                             }
@@ -895,6 +911,16 @@ private fun CheckoutOrderSummary(quote: CartQuote, cart: CartSnapshot, usePoints
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             }
+            for (line in cart.items) {
+                val note = line.preparationNote?.takeIf(String::isNotBlank) ?: continue
+                val options = selectedProductOptionLabels(line.product.customizations, line.selections)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("${line.quantity} × ${line.product.name}", style = MaterialTheme.typography.titleSmall)
+                    if (options.isNotEmpty()) Text(options.joinToString(), style = MaterialTheme.typography.bodySmall)
+                    Text(appText(Res.string.food_preparation_note_summary).replace("{note}", note),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             CartAmount(appText(Res.string.basket_payment_items), quote.productTotalCfa)
             if (quote.optionTotalCfa != 0) CartAmount(appText(Res.string.cart_options), quote.optionTotalCfa)
             if (quote.serviceFeeCfa != 0) CartAmount(appText(Res.string.cart_service_fee), quote.serviceFeeCfa)
@@ -929,6 +955,8 @@ private fun CheckoutOrderSummary(quote: CartQuote, cart: CartSnapshot, usePoints
         }
     }
 }
+
+private enum class QuoteFailure { Unavailable, MerchantPaused }
 
 private enum class CheckoutError(val message: StringResource) {
     PriceChanged(Res.string.checkout_price_changed),

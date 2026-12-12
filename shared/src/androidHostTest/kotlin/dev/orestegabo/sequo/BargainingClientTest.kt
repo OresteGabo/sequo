@@ -1,18 +1,30 @@
 package dev.orestegabo.sequo
 
 import com.sun.net.httpserver.HttpServer
+import dev.orestegabo.sequo.core.bargaining.BargainingOffer
+import dev.orestegabo.sequo.core.bargaining.BargainingRequestProblem
+import dev.orestegabo.sequo.core.bargaining.BargainingThread
 import dev.orestegabo.sequo.core.bargaining.NetworkBargainingRepository
+import dev.orestegabo.sequo.core.bargaining.bargainingRequestProblem
+import dev.orestegabo.sequo.core.bargaining.canProposeFor
 import dev.orestegabo.sequo.core.catalog.CartApiClient
+import dev.orestegabo.sequo.core.catalog.CatalogApiClient
 import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
+import dev.orestegabo.sequo.feature.settings.AppLanguage
+import dev.orestegabo.sequo.feature.settings.appText
 import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import sequo.shared.generated.resources.Res
+import sequo.shared.generated.resources.bargain_disabled
+import sequo.shared.generated.resources.bargain_history
 
 class BargainingClientTest {
     private val open = """{"id":"thread-1","productId":"product-1","status":"OPEN","catalogPriceCfa":1000,
@@ -61,6 +73,79 @@ class BargainingClientTest {
             val acceptance = Json.parseToJsonElement("""{"offerType":"ACCEPT","expectedOfferId":"counter-1","idempotencyKey":"stable-accept"}""")
             assertEquals(listOf(acceptance, acceptance), requests.drop(2).map(Json::parseToJsonElement))
         } finally { repository.close(); server.stop(0) }
+    }
+
+    @Test
+    fun freshCatalogEligibilityAndExistingAgreementsRemainIndependent() = runBlocking<Unit> {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        var enabled = true
+        var soldOut = false
+        server.createContext("/api/catalog/products/product-1") { exchange ->
+            val body = """{"id":"product-1","merchantId":"fixture-shop","name":"Fixture product","priceCfa":1000,
+                "canAcceptOrders":false,"bargainingEnabled":$enabled,"outOfStock":$soldOut}""".encodeToByteArray()
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/api/bargaining/threads") { exchange ->
+            val isRead = exchange.requestMethod == "GET"
+            val body = if (isRead) """[{"id":"thread-1","productId":"product-1","status":"ACCEPTED",
+                "acceptedPriceCfa":850,"bargainingEnabled":false,"expiresAt":"2030-01-01T00:00:00Z"}]"""
+            else """{"code":"bargaining_unavailable","message":"This product does not accept bargaining."}"""
+            val bytes = body.encodeToByteArray()
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(if (isRead) 200 else 400, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        val http = createSequoHttpClient("http://127.0.0.1:${server.address.port}")
+        val catalog = CatalogApiClient(http)
+        val repository = NetworkBargainingRepository({ "customer-fixture" }, http)
+        try {
+            val pausedShopOffer = requireNotNull(catalog.product("product-1"))
+            assertFalse(pausedShopOffer.availableForPurchase)
+            assertTrue(pausedShopOffer.isNegotiable)
+            soldOut = true
+            assertFalse(requireNotNull(catalog.product("product-1")).isNegotiable)
+            soldOut = false
+            enabled = false
+            assertFalse(requireNotNull(catalog.product("product-1")).isNegotiable)
+
+            val error = assertFailsWith<SequoApiException> {
+                repository.offer("product-1", null, 800, "stale-catalog-propose")
+            }
+            assertEquals(BargainingRequestProblem.Ineligible, error.bargainingRequestProblem())
+            val agreement = repository.threads("product-1").single()
+            assertFalse(agreement.bargainingEnabled)
+            assertTrue(agreement.accepted)
+            assertEquals(850, agreement.acceptedPriceCfa)
+            assertNull(agreement.pendingMerchantOffer)
+            assertEquals("La négociation est indisponible pour ce produit.", appText(Res.string.bargain_disabled, AppLanguage.French))
+            assertEquals("Negotiation history", appText(Res.string.bargain_history, AppLanguage.English))
+        } finally {
+            repository.close()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun aRespondableCounterDoesNotAuthorizeAProposalWhenPublicEligibilityChanges() {
+        val counter = BargainingOffer("counter-1", "MERCHANT", "COUNTER_OFFER", 850)
+        val thread = BargainingThread("thread-1", "product-1", "OPEN", nextActor = "CUSTOMER", offers = listOf(counter))
+        assertFalse(thread.canProposeFor(false))
+        assertTrue(thread.canProposeFor(true))
+        assertEquals(counter, thread.pendingMerchantOffer)
+        assertFalse(thread.copy(bargainingEnabled = false).canProposeFor(true))
+    }
+
+    @Test
+    fun rejectedAmountsAndUnknownErrorsKeepDifferentRecoveryActions() {
+        val rejected = SequoApiException(400, """{"code":"bargaining_offer_invalid"}""", "Rejected synthetic offer")
+        assertEquals(BargainingRequestProblem.InvalidOffer, rejected.bargainingRequestProblem())
+        val malformed = SequoApiException(400, "unstructured", "Invalid synthetic response")
+        assertEquals(BargainingRequestProblem.Failed, malformed.bargainingRequestProblem())
+        val revoked = SequoApiException(401, null, "Expired synthetic session")
+        assertEquals(BargainingRequestProblem.SignInRequired, revoked.bargainingRequestProblem())
     }
 
     @Test

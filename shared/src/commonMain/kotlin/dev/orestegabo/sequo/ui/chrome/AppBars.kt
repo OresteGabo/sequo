@@ -59,6 +59,7 @@ internal fun SequoTopAppBar(
     onNotificationsClick: () -> Unit,
     notificationUnreadCount: Int = 0,
     productListing: SequoProductListing? = null,
+    fallbackProductTitle: String? = null,
     showBackButton: Boolean = false,
     onBackClick: () -> Unit = {},
     cartPageVisible: Boolean = false,
@@ -67,7 +68,8 @@ internal fun SequoTopAppBar(
     onClearCart: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val productMode = productListing != null
+    val productTitle = productListing?.product?.name ?: fallbackProductTitle
+    val productMode = productTitle != null
     val backMode = productMode || showBackButton
     val home = currentDestination == SequoSection.Home && !backMode &&
         sectionTitle == null && sectionSubtitle == null
@@ -103,7 +105,7 @@ internal fun SequoTopAppBar(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     when {
-                        productListing != null -> AnnotatedString(productListing.product.name)
+                        productTitle != null -> AnnotatedString(productTitle)
                         sectionTitle != null -> AnnotatedString(sectionTitle)
                         cartPageVisible && cartItemCount != null -> cartAppBarTitle(cartItemCount)
                         else -> AnnotatedString(currentDestination.appBarTitle())
@@ -113,7 +115,7 @@ internal fun SequoTopAppBar(
                     maxLines = if (cartPageVisible) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitle = productListing?.shop?.name ?: sectionSubtitle ?: currentDestination.appBarSubtitle()
+                val subtitle = if (productMode) productListing?.shop?.name else sectionSubtitle ?: currentDestination.appBarSubtitle()
                 if (cartPageVisible) {
                     Crossfade(compactCheckoutStep, animationSpec = tween(150), label = "Checkout progress") { step ->
                         if (step != null) {

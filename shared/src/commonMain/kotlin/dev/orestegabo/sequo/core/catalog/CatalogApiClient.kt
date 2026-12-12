@@ -1,15 +1,22 @@
 package dev.orestegabo.sequo.core.catalog
 
 import androidx.compose.ui.graphics.Color
+import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
 import dev.orestegabo.sequo.model.ProductOptionGroup
 import dev.orestegabo.sequo.model.SequoProduct
+import dev.orestegabo.sequo.model.SequoProductListing
 import dev.orestegabo.sequo.model.SequoPromo
 import dev.orestegabo.sequo.model.SequoShop
 import dev.orestegabo.sequo.model.SequoShopType
+import dev.orestegabo.sequo.reference.HumanReference
+import dev.orestegabo.sequo.reference.PublicReferenceKind
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
+import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.Serializable
 
 internal class CatalogApiClient(
@@ -24,6 +31,33 @@ internal class CatalogApiClient(
         }.body<CommerceHomeResponse>()
 
         return response.toCatalogSnapshot()
+    }
+
+    suspend fun product(productId: String): SequoProduct? = try {
+        httpClient.get("/api/catalog/products/${productId.encodeURLPathPart()}") {
+            header(HttpHeaders.CacheControl, "no-cache")
+        }.body<CatalogProductResponse>().toProduct().also { check(matchesRequestedOffer(productId, it.id, it.publicReference)) }
+    } catch (error: SequoApiException) {
+        if (error.statusCode == 404) null else throw error
+    }
+
+    suspend fun shop(merchantId: String): SequoShop? = try {
+        httpClient.get("/api/catalog/merchants/${merchantId.encodeURLPathPart()}") {
+            header(HttpHeaders.CacheControl, "no-cache")
+        }.body<MerchantStorefrontResponse>().toShop().also { check(matchesRequestedOffer(merchantId, it.id, it.publicReference)) }
+    } catch (error: SequoApiException) {
+        if (error.statusCode == 404) null else throw error
+    }
+
+    suspend fun offersByPublicReference(value: String): List<SequoProductListing> {
+        val reference = requireNotNull(catalogPublicReference(value))
+        if (reference.first() == PublicReferenceKind.MERCHANT.prefix) {
+            val storefront = shop(reference) ?: return emptyList()
+            return storefront.products.map { SequoProductListing(storefront, it) }
+        }
+        val product = product(reference) ?: return emptyList()
+        val storefront = product.merchantId?.let { shop(it) } ?: return emptyList()
+        return listOf(SequoProductListing(storefront, product))
     }
 
     suspend fun weeklyRanking(): WeeklyMarketRanking =
@@ -100,6 +134,13 @@ private data class MerchantStorefrontResponse(
     val rating: String? = null,
     val consolidation: String? = null,
     val products: List<CatalogProductResponse> = emptyList(),
+    val description: String? = null,
+    val contactEmail: String? = null,
+    val contactPhone: String? = null,
+    val logoUrl: String? = null,
+    val coverUrl: String? = null,
+    val publicReference: String? = null,
+    val canAcceptOrders: Boolean? = null,
 )
 
 @Serializable
@@ -120,6 +161,10 @@ private data class CatalogProductResponse(
     val imageUrls: List<String> = emptyList(),
     val customizations: List<ProductOptionGroup> = emptyList(),
     val productReference: dev.orestegabo.sequo.model.SharedProductReference? = null,
+    val preparationNotesAllowed: Boolean = false,
+    val outOfStock: Boolean = false,
+    val publicReference: String? = null,
+    val canAcceptOrders: Boolean? = null,
 )
 
 @Serializable
@@ -189,6 +234,13 @@ private fun MerchantStorefrontResponse.toShop(): SequoShop =
         consolidation = consolidation?.takeIf { it.isNotBlank() },
         products = products.map { it.toProduct() },
         id = id.takeIf(String::isNotBlank),
+        description = description?.takeIf(String::isNotBlank),
+        contactEmail = contactEmail?.takeIf(String::isNotBlank),
+        contactPhone = contactPhone?.takeIf(String::isNotBlank),
+        logoUrl = logoUrl?.takeIf(String::isNotBlank),
+        coverUrl = coverUrl?.takeIf(String::isNotBlank),
+        publicReference = publicReference.normalizedReference(PublicReferenceKind.MERCHANT),
+        canAcceptOrders = canAcceptOrders,
     )
 
 private fun CatalogProductResponse.toProduct(): SequoProduct =
@@ -201,7 +253,7 @@ private fun CatalogProductResponse.toProduct(): SequoProduct =
         hasKnownPrice = priceCfa != null,
         label = subcategory ?: category ?: "Catalog",
         optionHint = optionHint.orEmpty(),
-        bargainNote = if (bargainingEnabled) "Negotiable" else null,
+        isNegotiable = bargainingEnabled && !outOfStock && (priceCfa ?: 0) > 1,
         subcategory = subcategory.orEmpty(),
         originalPriceCfa = originalPriceCfa,
         isCameraVerified = cameraVerified,
@@ -210,7 +262,18 @@ private fun CatalogProductResponse.toProduct(): SequoProduct =
         imageUrls = imageUrls,
         customizations = customizations,
         productReference = productReference,
+        preparationNotesAllowed = preparationNotesAllowed,
+        outOfStock = outOfStock,
+        publicReference = publicReference.normalizedReference(PublicReferenceKind.PRODUCT),
+        categoryKey = category?.takeIf(String::isNotBlank),
+        canAcceptOrders = canAcceptOrders,
     )
+
+private fun matchesRequestedOffer(requested: String, id: String?, reference: String?): Boolean =
+    requested == id || (reference != null && catalogPublicReference(requested) == reference)
+
+private fun String?.normalizedReference(kind: PublicReferenceKind): String? =
+    this?.let(HumanReference::normalize)?.takeIf { it.first() == kind.prefix }
 
 private val fallbackCategory = SequoShopType(
     key = "all",

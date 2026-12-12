@@ -4,6 +4,19 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import dev.orestegabo.sequo.core.catalog.*
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
+import dev.orestegabo.sequo.core.network.defaultNetworkJson
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.content.TextContent
+import io.ktor.http.contentType
+import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
 import dev.orestegabo.sequo.logic.*
 import dev.orestegabo.sequo.model.*
 import kotlinx.coroutines.runBlocking
@@ -30,6 +43,89 @@ class ProductSellingOptionsTest {
         val product = SequoProduct("beans", name = "Beans", detail = "", priceCfa = 1000, label = "", optionHint = "", customizations = listOf(measured))
         assertEquals(" / kg", product.priceUnitSuffix())
     }
+    @Test fun cartLabelsDistinguishTheSelectedSizeColorAndPackAndKeepTheMeasuredAmount() {
+        val color = ProductOptionGroup("color", "Couleur", 1, 1,
+            listOf(ProductOption("b", "Bleu", 0, true)), type = "COLOR")
+        val pack = ProductOptionGroup("pack", "Conditionnement", 1, 1,
+            listOf(ProductOption("double", "Lot de deux", 75, true)), type = "SIZE")
+        val amount = ProductOptionGroup("amount", "Quantité pesée", 1, 1,
+            listOf(ProductOption("kg-half", "Demi-sac", 0, true, measureAmount = "0.5")), type = "MEASURE", unit = "KG")
+        val selections = listOf(
+            ProductOptionSelection("amount", setOf("kg-half")),
+            ProductOptionSelection("pack", setOf("double")),
+            ProductOptionSelection("size", setOf("40")),
+            ProductOptionSelection("color", setOf("b")),
+        )
+        assertEquals(
+            listOf("Shoe size (EU): 40", "Couleur: Bleu", "Conditionnement: Lot de deux", "Demi-sac (0.5 kg)"),
+            selectedProductOptionLabels(listOf(size, color, pack, amount), selections),
+        )
+    }
+
+    @Test fun configuredCartAndCheckoutUseStableIdsAndKeepThePaidSelectionSnapshot() = runBlocking {
+        val selectionsJson = """[{"groupId":"pack","optionIds":["sack"]},{"groupId":"mass","optionIds":["half"]}]"""
+        val selections = listOf(ProductOptionSelection("pack", setOf("sack")), ProductOptionSelection("mass", setOf("half")))
+        val paidLines = """[{"productName":"Haricots","quantity":2,"optionLabel":"Conditionnement: Sac kraft, 0.5 kg"}]"""
+        val responseHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+        val http = HttpClient(MockEngine { request ->
+            val response = when (request.url.encodedPath) {
+                "/api/cart/items" -> {
+                    assertEquals(HttpMethod.Put, request.method)
+                    assertEquals(
+                        Json.parseToJsonElement("""{"productId":"beans","quantity":2,"selections":$selectionsJson}"""),
+                        Json.parseToJsonElement((request.body as TextContent).text),
+                    )
+                    """{"items":[{"id":"fixture-line","product":{"id":"beans","name":"Haricots"},"quantity":2,
+                        "selections":$selectionsJson,"lineTotalCfa":1150,"available":true,"relayRestriction":"FOOD_OR_GROCERY"}],
+                        "totalItems":2,"subtotalCfa":1150}"""
+                }
+                "/api/cart/quote" -> {
+                    assertEquals(HttpMethod.Get, request.method)
+                    assertEquals("fixture-address", request.url.parameters["addressId"])
+                    assertNull(request.url.parameters["relayPointId"])
+                    """{"addressId":"fixture-address","revision":"reviewed-fixture","productTotalCfa":1000,"optionTotalCfa":150,
+                        "serviceFeeCfa":0,"deliveryFeeCfa":400,"totalCfa":1550,"testOrderAvailable":true}"""
+                }
+                "/api/orders/checkouts" -> {
+                    assertEquals(HttpMethod.Post, request.method)
+                    assertEquals(
+                        Json.parseToJsonElement("""{"quoteRevision":"reviewed-fixture","paymentProvider":"fixture-payment",
+                            "addressId":"fixture-address","testOrder":true}"""),
+                        Json.parseToJsonElement((request.body as TextContent).text),
+                    )
+                    """{"checkoutId":"fixture-checkout","status":"AWAITING_WEBHOOK","totalCfa":1550,
+                        "createdAt":"2026-11-08T10:00:00Z","lines":$paidLines}"""
+                }
+                "/api/orders" -> {
+                    assertEquals(HttpMethod.Get, request.method)
+                    """[{"order":{"id":"fixture-order","checkoutId":"fixture-checkout","orderStatus":"ACCEPTED_FOR_FULFILLMENT",
+                        "totalCfa":1550,"createdAt":"2026-11-08T10:00:00Z"},"lines":$paidLines}]"""
+                }
+                else -> error("Unexpected route ${request.url.encodedPath}")
+            }
+            respond(response, headers = responseHeaders)
+        }) {
+            defaultRequest { contentType(ContentType.Application.Json) }
+            install(ContentNegotiation) { json(defaultNetworkJson) }
+        }
+        val client = CartApiClient(http)
+        try {
+            val cart = client.put("fixture-token", "beans", 2, selections)
+            val line = cart.findLine("beans", selections)
+            assertEquals(1150, line?.lineTotalCfa)
+            assertEquals("FOOD_OR_GROCERY", line?.relayRestriction)
+            val quote = client.quote("fixture-token", addressId = "fixture-address")
+            val checkout = client.checkout("fixture-token", quote, "fixture-payment")
+            assertEquals(1550, checkout.totalCfa)
+            val paid = client.orders("fixture-token").single()
+            assertEquals(checkout.lines, paid.lines)
+            assertEquals("Conditionnement: Sac kraft, 0.5 kg", paid.lines.single().optionLabel)
+            assertEquals(2, paid.lines.single().quantity)
+        } finally {
+            client.close()
+        }
+    }
+
     @Test fun customerUsesTheBackendPriceAndSendsOnlyOptionIds() = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var submitted: JsonObject? = null

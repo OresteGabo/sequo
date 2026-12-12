@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequo.core.bargaining.BargainingThread
 import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.notification.*
 import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
 internal fun LiveCustomerNotificationsContent(
     accountId: String, accessToken: suspend () -> String?,
     onUnreadCountChanged: (Int) -> Unit, onSignInRequested: () -> Unit, onOpenOrders: () -> Unit,
+    onOpenBargaining: suspend (BargainingThread) -> Unit,
 ) {
     val latestAccount by rememberUpdatedState(accountId)
     val latestToken by rememberUpdatedState(accessToken)
@@ -39,7 +41,10 @@ internal fun LiveCustomerNotificationsContent(
     var archived by remember(accountId) { mutableStateOf(false) }
     var active by remember(accountId) { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
-    val text = customerInboxText(LocalAppLanguage.current)
+    val language = LocalAppLanguage.current
+    val text = customerInboxText(language)
+    var openingBargaining by remember(accountId) { mutableStateOf(false) }
+    var failedBargainingMessage by remember(accountId) { mutableStateOf<String?>(null) }
     DisposableEffect(client) { onDispose { active = false; client.close() } }
     suspend fun read() {
         val actual = client.inbox()
@@ -64,6 +69,22 @@ internal fun LiveCustomerNotificationsContent(
                     onUnreadCountChanged(0)
                 }
             } finally { if (active) { loading = false; hasLoaded = true } }
+        }
+    }
+    fun openBargaining(message: CustomerInboxMessage) {
+        if (openingBargaining || loading || !active) return
+        openingBargaining = true
+        failedBargainingMessage = null
+        scope.launch {
+            try {
+                onOpenBargaining(client.bargainingThread(message))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (active) failedBargainingMessage = message.id
+            } finally {
+                if (active) openingBargaining = false
+            }
         }
     }
     LaunchedEffect(client) { run() }
@@ -97,8 +118,18 @@ internal fun LiveCustomerNotificationsContent(
         rows.filter { (it.archivedAt != null) == archived }.forEach { message ->
             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .3f))) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(message.title, style = MaterialTheme.typography.titleSmall, fontWeight = if (message.readAt == null) FontWeight.Bold else FontWeight.Medium)
-                    Text(message.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val notice = message.bargainingAlert?.localizedNotice(language) ?: message.merchantResponseAlert()?.localizedNotice(language)
+                    Text(notice?.first ?: message.title, style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (message.readAt == null) FontWeight.Bold else FontWeight.Medium)
+                    Text(notice?.second ?: message.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (message.bargainingThreadId() != null) {
+                        TextButton(enabled = !openingBargaining && !loading, onClick = { openBargaining(message) }) {
+                            Text(text.openBargaining)
+                        }
+                    }
+                    if (failedBargainingMessage == message.id) {
+                        Text(text.bargainingLinkError, color = MaterialTheme.colorScheme.error)
+                    }
                     Text(message.createdAt, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (!archived && message.readAt == null) TextButton(enabled = !loading, onClick = { run(CustomerInboxAction.Read, message.id) }) { Text(text.markRead) }

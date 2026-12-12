@@ -57,12 +57,16 @@ import dev.orestegabo.sequo.ui.notifications.*
 import dev.orestegabo.sequo.ui.orders.*
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import dev.orestegabo.sequo.core.bargaining.BargainingRepository
+import dev.orestegabo.sequo.core.bargaining.BargainingThread
 import dev.orestegabo.sequo.core.bargaining.NetworkBargainingRepository
 import dev.orestegabo.sequo.core.catalog.CartApiClient
+import dev.orestegabo.sequo.core.catalog.CartLine
+import dev.orestegabo.sequo.core.catalog.productPurchaseProblem
 import dev.orestegabo.sequo.core.catalog.CustomerReferralClaim
 import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
 import dev.orestegabo.sequo.core.catalog.CartSnapshot
@@ -113,7 +117,10 @@ internal fun SequoShell(
     var marketPage by remember { mutableStateOf<MarketPage>(MarketPage.Discovery) }
     var marketRanking by remember { mutableStateOf<WeeklyMarketRanking?>(null) }
     var selectedProductListing by remember { mutableStateOf<SequoProductListing?>(null) }
+    var notificationThread by remember(cartOwner) { mutableStateOf<BargainingThread?>(null) }
+    var cartLineToRechoose by remember(cartOwner) { mutableStateOf<CartLine?>(null) }
     var catalogState by remember { mutableStateOf<CatalogUiState>(CatalogUiState.Loading) }
+    var catalogReload by remember { mutableStateOf<Job?>(null) }
     var notificationUnreadCount by remember { mutableStateOf(defaultNotificationUnreadCount()) }
     val catalogClient = remember { CatalogApiClient() }
     val categoryUsage = remember { mutableStateMapOf<String, Int>() }
@@ -124,6 +131,13 @@ internal fun SequoShell(
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val tapFeedback = dev.orestegabo.sequo.feature.settings.LocalShoppingPreferences.current.value.tapFeedback
     val catalogLoadError = appText(Res.string.home_catalog_load_error)
+    val productOpen = selectedProductListing != null || cartLineToRechoose != null
+
+    fun closeProductDetails() {
+        selectedProductListing = null
+        notificationThread = null
+        cartLineToRechoose = null
+    }
 
     suspend fun changeCart(lineId: String? = null, change: suspend (String) -> CartSnapshot): CartSnapshot {
         if (lineId == null) cartOperations++ else {
@@ -153,6 +167,7 @@ internal fun SequoShell(
     fun updateCart(
         lineId: String? = null,
         revealCartOnFailure: Boolean = true,
+        onProductUnavailable: (() -> Unit)? = null,
         change: suspend (String) -> CartSnapshot,
     ) {
         scope.launch {
@@ -160,11 +175,24 @@ internal fun SequoShell(
                 changeCart(lineId, change)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                if (lineId != null) cartLineErrors[lineId] = true else {
+            } catch (error: Exception) {
+                val purchaseProblem = error.productPurchaseProblem()
+                if (purchaseProblem != null && lineId != null) {
+                    try {
+                        changeCart(lineId, cartClient::cart)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        cartLineErrors[lineId] = true
+                    }
+                } else if (purchaseProblem != null && onProductUnavailable != null) {
+                    onProductUnavailable()
+                } else if (lineId != null) {
+                    cartLineErrors[lineId] = true
+                } else {
                     cartFailed = true
                     if (revealCartOnFailure) {
-                        selectedProductListing = null
+                        closeProductDetails()
                         currentDestination = SequoSection.Basket
                     }
                 }
@@ -172,28 +200,34 @@ internal fun SequoShell(
         }
     }
 
-    suspend fun saveProduct(token: String, productId: String, selections: List<ProductOptionSelection>, bargainingThreadId: String? = null): CartSnapshot {
+    suspend fun saveProduct(
+        token: String,
+        productId: String,
+        selections: List<ProductOptionSelection>,
+        bargainingThreadId: String? = null,
+        preparationNote: String? = null,
+    ): CartSnapshot {
         val saved = cartClient.cart(token)
-        val quantity = saved.findLine(productId, selections, bargainingThreadId, includeSaved = true)?.quantity ?: 0
-        return cartClient.put(token, productId, quantity + 1, selections, bargainingThreadId).also {
+        val quantity = saved.findLine(productId, selections, bargainingThreadId, includeSaved = true, preparationNote = preparationNote)?.quantity ?: 0
+        return cartClient.put(token, productId, quantity + 1, selections, bargainingThreadId, preparationNote).also {
             if (tapFeedback) runCatching { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
         }
     }
 
-    suspend fun addConfiguredProduct(productId: String, selections: List<ProductOptionSelection>): Int? {
+    suspend fun addConfiguredProduct(productId: String, selections: List<ProductOptionSelection>, preparationNote: String?): Int? {
         if (isGuest) {
             onSignInRequested()
             return null
         }
-        val saved = checkNotNull(changeCart { saveProduct(it, productId, selections) })
-        val line = checkNotNull(saved.findLine(productId, selections))
+        val saved = checkNotNull(changeCart { saveProduct(it, productId, selections, preparationNote = preparationNote) })
+        val line = checkNotNull(saved.findLine(productId, selections, preparationNote = preparationNote))
         return checkNotNull(line.lineTotalCfa) / line.quantity
     }
 
-    suspend fun addNegotiatedProduct(productId: String, selections: List<ProductOptionSelection>, threadId: String): Int? {
+    suspend fun addNegotiatedProduct(productId: String, selections: List<ProductOptionSelection>, threadId: String, preparationNote: String?): Int? {
         if (isGuest) { onSignInRequested(); return null }
-        val saved = checkNotNull(changeCart { saveProduct(it, productId, selections, threadId) })
-        val line = checkNotNull(saved.findLine(productId, selections, threadId))
+        val saved = checkNotNull(changeCart { saveProduct(it, productId, selections, threadId, preparationNote) })
+        val line = checkNotNull(saved.findLine(productId, selections, threadId, preparationNote = preparationNote))
         return checkNotNull(line.lineTotalCfa) / line.quantity
     }
 
@@ -204,23 +238,30 @@ internal fun SequoShell(
     }
 
     fun reloadCatalog() {
-        scope.launch {
+        catalogReload?.cancel()
+        catalogReload = scope.launch {
             catalogState = CatalogUiState.Loading
-            catalogState = runCatching { catalogClient.home() }
-                .fold(
-                    onSuccess = { snapshot ->
-                        if (selectedMarketTypeKey.isNotBlank() && snapshot.categories.none { it.key == selectedMarketTypeKey }) {
-                            selectedMarketTypeKey = ""
-                        }
-                        val shopPage = marketPage as? MarketPage.Shop
-                        if (shopPage != null && snapshot.shops.none { it.marketKey == shopPage.shopKey }) {
-                            marketPage = shopPage.directory ?: MarketPage.Discovery
-                        }
-                        CatalogUiState.Ready(snapshot)
-                    },
-                    onFailure = { CatalogUiState.Failed(catalogLoadError) },
-                )
+            catalogState = try {
+                val snapshot = catalogClient.home()
+                if (selectedMarketTypeKey.isNotBlank() && snapshot.categories.none { it.key == selectedMarketTypeKey }) {
+                    selectedMarketTypeKey = ""
+                }
+                val shopPage = marketPage as? MarketPage.Shop
+                if (shopPage != null && snapshot.shops.none { it.marketKey == shopPage.shopKey }) {
+                    marketPage = shopPage.directory ?: MarketPage.Discovery
+                }
+                CatalogUiState.Ready(snapshot)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                CatalogUiState.Failed(catalogLoadError)
+            }
         }
+    }
+
+    fun openCatalogSearch() {
+        searchVisible = true
+        reloadCatalog()
     }
 
     LaunchedEffect(Unit) {
@@ -238,8 +279,8 @@ internal fun SequoShell(
         }
     }
 
-    LaunchedEffect(currentDestination, selectedProductListing) {
-        if (currentDestination == SequoSection.Home && selectedProductListing == null) {
+    LaunchedEffect(currentDestination, productOpen) {
+        if (currentDestination == SequoSection.Home && !productOpen) {
             onHomeEntered()
         }
     }
@@ -250,13 +291,13 @@ internal fun SequoShell(
             notificationBackDestination = SequoSection.Home
             currentDestination = SequoSection.Notifications
             searchVisible = false
-            selectedProductListing = null
+            closeProductDetails()
         }
     }
 
     val activeShoppingNeed = shoppingPage?.takeIf { it.origin == currentDestination }?.need
     val cartPageVisible = currentDestination == SequoSection.Basket &&
-        !searchVisible && !favoritesVisible && activeShoppingNeed == null && selectedProductListing == null
+        !searchVisible && !favoritesVisible && activeShoppingNeed == null && !productOpen
     var cartStep by remember(cartOwner, cartPageVisible) { mutableStateOf(CheckoutStep.Cart) }
     var compactCartProgress by remember(cartOwner, cartPageVisible) { mutableStateOf(false) }
     fun canClearCartNow() = cartPageVisible && cartOwner != null && latestCartOwner == cartOwner &&
@@ -301,7 +342,7 @@ internal fun SequoShell(
     val backAction = customerBackAction(
         drawerOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
         searchOpen = searchVisible,
-        productOpen = selectedProductListing != null,
+        productOpen = productOpen,
         hasNotificationOrigin = currentDestination == SequoSection.Notifications && notificationBackDestination != null,
         isHome = currentDestination == SequoSection.Home,
         marketPageOpen = marketPageOpen,
@@ -312,12 +353,12 @@ internal fun SequoShell(
         when (backAction) {
             CustomerBackAction.CloseDrawer -> { scope.launch { drawerState.close() } }
             CustomerBackAction.CloseSearch -> { searchVisible = false }
-            CustomerBackAction.CloseProduct -> { selectedProductListing = null }
+            CustomerBackAction.CloseProduct -> { closeProductDetails() }
             CustomerBackAction.CloseFavorites -> { favoritesVisible = false }
             CustomerBackAction.NotificationOrigin -> {
                 currentDestination = notificationBackDestination ?: SequoSection.Home
                 notificationBackDestination = null
-                selectedProductListing = null
+                closeProductDetails()
                 searchVisible = false
             }
             CustomerBackAction.CloseMarketPage -> {
@@ -327,7 +368,7 @@ internal fun SequoShell(
             CustomerBackAction.Home -> {
                 currentDestination = SequoSection.Home
                 notificationBackDestination = null
-                selectedProductListing = null
+                closeProductDetails()
                 searchVisible = false
             }
             CustomerBackAction.None -> Unit
@@ -345,7 +386,7 @@ internal fun SequoShell(
         currentDestination = SequoSection.Markets
         notificationBackDestination = null
         searchVisible = false
-        selectedProductListing = null
+        closeProductDetails()
         scope.launch { drawerState.close() }
     }
 
@@ -358,7 +399,7 @@ internal fun SequoShell(
             currentDestination = destination
             notificationBackDestination = null
             searchVisible = false
-            selectedProductListing = null
+            closeProductDetails()
         }
     }
     val uriHandler = LocalUriHandler.current
@@ -375,7 +416,7 @@ internal fun SequoShell(
                     shoppingPage = ShoppingCollectionPage(need, currentDestination)
                     favoritesVisible = false
                     searchVisible = false
-                    selectedProductListing = null
+                    closeProductDetails()
                     scope.launch { drawerState.close() }
                 },
                 onClose = { scope.launch { drawerState.close() } },
@@ -414,7 +455,7 @@ internal fun SequoShell(
                         else -> null
                     },
                     onMenuClick = { scope.launch { drawerState.open() } },
-                    onSearchClick = { searchVisible = !searchVisible },
+                    onSearchClick = { if (searchVisible) searchVisible = false else openCatalogSearch() },
                     onFavoritesClick = if (!favoritesVisible && (currentDestination == SequoSection.Home || currentDestination == SequoSection.Markets)) {
                         { favoritesVisible = true; searchVisible = false }
                     } else null,
@@ -427,10 +468,11 @@ internal fun SequoShell(
                         }
                         currentDestination = SequoSection.Notifications
                         searchVisible = false
-                        selectedProductListing = null
+                        closeProductDetails()
                     },
                     notificationUnreadCount = notificationUnreadCount,
                     productListing = selectedProductListing,
+                    fallbackProductTitle = cartLineToRechoose?.product?.name,
                     showBackButton = favoritesVisible || marketPageOpen || activeShoppingNeed != null ||
                         (notificationBackDestination != null && currentDestination == SequoSection.Notifications),
                     onBackClick = ::handleBack,
@@ -461,11 +503,18 @@ internal fun SequoShell(
                     currentDestination = currentDestination,
                     onDestinationSelected = ::navigateTo,
                     selectedProductListing = selectedProductListing,
+                    notificationThread = notificationThread,
+                    loadProduct = catalogClient::product,
+                    loadShop = catalogClient::shop,
+                    loadOffersByReference = catalogClient::offersByPublicReference,
+                    previousCartLine = cartLineToRechoose,
                     onProductSelected = { listing ->
+                        notificationThread = null
+                        cartLineToRechoose = null
                         selectedProductListing = listing
                         searchVisible = false
                     },
-                    onCloseProduct = { selectedProductListing = null },
+                    onCloseProduct = ::closeProductDetails,
                     cartContent = { cartModifier ->
                         key(cartOwner) {
                             BasketContent(
@@ -485,6 +534,11 @@ internal fun SequoShell(
                                     })
                                 },
                                 onRemove = { lineId -> updateCart(lineId = lineId, change = { token -> cartClient.remove(token, lineId) }) },
+                                onChooseOptions = { line, listing ->
+                                    cartLineToRechoose = line
+                                    selectedProductListing = listing
+                                    searchVisible = false
+                                },
                                 onSetAside = { lineId, savedForLater ->
                                     updateCart(lineId) { token -> cartClient.setSavedForLater(token, lineId, savedForLater) }
                                 },
@@ -564,8 +618,15 @@ internal fun SequoShell(
                             assignTestRider = {id,rider->cartClient.assignTestRider(checkNotNull(cartAccessToken()),id,rider)},
                             loadDemoJourney = { id -> cartClient.demoJourney(checkNotNull(cartAccessToken()), id) },
                             advanceDemoJourney = { id, action, rider -> cartClient.advanceDemo(checkNotNull(cartAccessToken()), id, action, rider) },
+                            loadDeliveryPin = { orderId, deliveryCode ->
+                                cartClient.deliveryPin(checkNotNull(cartAccessToken()), orderId, deliveryCode)
+                            },
                             loadRelayPickups = { orderId -> cartClient.relayPickups(checkNotNull(cartAccessToken()), orderId) },
                             renewRelayPickup = { orderId, parcelId -> cartClient.renewRelayPickup(checkNotNull(cartAccessToken()), orderId, parcelId) },
+                            confirmCustomerPickup = { orderId, operation ->
+                                cartClient.confirmCustomerPickup(checkNotNull(cartAccessToken()), orderId, operation)
+                            },
+                            checkCustomerPickup = { orderId -> cartClient.checkCustomerPickup(checkNotNull(cartAccessToken()), orderId) },
                             loadReturnEligibility = { orderId -> cartClient.returnEligibility(checkNotNull(cartAccessToken()), orderId) },
                             loadReturns = { orderId -> cartClient.returns(checkNotNull(cartAccessToken()), orderId) },
                             submitReturn = { orderId, returnId, reason -> cartClient.requestReturn(checkNotNull(cartAccessToken()), orderId, returnId, reason) },
@@ -584,6 +645,14 @@ internal fun SequoShell(
                             onUnreadCountChanged = { notificationUnreadCount = it },
                             onSignInRequested = onSignInRequested,
                             onOpenOrders = { currentDestination = SequoSection.Orders },
+                            onOpenBargaining = { thread ->
+                                val product = checkNotNull(catalogClient.product(thread.productId))
+                                val shop = checkNotNull(catalogClient.shop(checkNotNull(product.merchantId)))
+                                if (latestCartOwner != currentUser.id) throw CancellationException("Inbox account changed")
+                                notificationThread = thread
+                                cartLineToRechoose = null
+                                selectedProductListing = SequoProductListing(shop, product)
+                            },
                         )
                     },
                     searchVisible = searchVisible,
@@ -594,7 +663,7 @@ internal fun SequoShell(
                     marketPage = marketPage,
                     marketRanking = marketRanking,
                     onMarketPageChanged = { marketPage = it },
-                    onOpenSearch = { searchVisible = true },
+                    onOpenSearch = ::openCatalogSearch,
                     onBrowseCategorySelected = {
                         selectedMarketTypeKey = it
                         if (it.isBlank()) browseMode = CatalogBrowseMode.All
@@ -621,7 +690,18 @@ internal fun SequoShell(
                     },
                     onAddProduct = { productId ->
                         if (isGuest) onSignInRequested()
-                        else updateCart { saveProduct(it, productId, emptyList()) }
+                        else {
+                            val record = (catalogState as? CatalogUiState.Ready)?.snapshot?.products
+                                ?.firstOrNull { it.product.id == productId }
+                            val listing = record?.shop?.let { SequoProductListing(it, record.product) }
+                            updateCart(onProductUnavailable = listing?.let { selected ->
+                                {
+                                    cartLineToRechoose = null
+                                    selectedProductListing = selected
+                                    searchVisible = false
+                                }
+                            }) { saveProduct(it, productId, emptyList()) }
+                        }
                     },
                     onAddCustomized = ::addConfiguredProduct,
                     onAddNegotiated = ::addNegotiatedProduct,
@@ -653,6 +733,11 @@ internal fun SequoContentStage(
     currentDestination: SequoSection,
     onDestinationSelected: (SequoSection) -> Unit,
     selectedProductListing: SequoProductListing?,
+    notificationThread: BargainingThread?,
+    loadProduct: suspend (String) -> SequoProduct?,
+    loadShop: suspend (String) -> SequoShop?,
+    loadOffersByReference: suspend (String) -> List<SequoProductListing>,
+    previousCartLine: CartLine?,
     onProductSelected: (SequoProductListing) -> Unit,
     onCloseProduct: () -> Unit,
     cartContent: @Composable (Modifier) -> Unit,
@@ -681,8 +766,8 @@ internal fun SequoContentStage(
     onCategoryUsed: (String) -> Unit,
     onToggleCategoryPinned: (String) -> Unit,
     onAddProduct: (String) -> Unit,
-    onAddCustomized: suspend (String, List<ProductOptionSelection>) -> Int?,
-    onAddNegotiated: suspend (String, List<ProductOptionSelection>, String) -> Int?,
+    onAddCustomized: suspend (String, List<ProductOptionSelection>, String?) -> Int?,
+    onAddNegotiated: suspend (String, List<ProductOptionSelection>, String, String?) -> Int?,
     bargainingRepository: BargainingRepository?,
     catalogState: CatalogUiState,
     onReloadCatalog: () -> Unit,
@@ -712,7 +797,7 @@ internal fun SequoContentStage(
         HomeBrowseState(homeListState, homeResultsState, homeRailState)
     }
     val catalog = (catalogState as? CatalogUiState.Ready)?.snapshot
-    val needsCatalog = selectedProductListing != null || shoppingNeed != null ||
+    val needsCatalog = shoppingNeed != null ||
         currentDestination == SequoSection.Home || currentDestination == SequoSection.Markets
     if (searchVisible) {
         SequoScreenColumn(modifier = modifier) {
@@ -724,9 +809,30 @@ internal fun SequoContentStage(
                 failed = catalogState is CatalogUiState.Failed,
                 onReload = onReloadCatalog,
                 onAddProduct = onAddProduct,
+                loadOffersByReference = loadOffersByReference,
                 onProductSelected = onProductSelected,
                 onClearQuery = { searchQuery = "" },
                 onBrowse = { onCloseSearch(); onDestinationSelected(SequoSection.Markets) },
+            )
+        }
+    } else if (selectedProductListing != null || previousCartLine != null) {
+        ProductDetailScreenColumn(modifier = modifier) {
+            ProductDetailContent(
+                listing = selectedProductListing,
+                notificationThread = notificationThread,
+                loadProduct = loadProduct,
+                loadShop = loadShop,
+                onBargainingEligibilityChanged = onReloadCatalog,
+                categoryTitles = catalog?.categories.orEmpty().associate { it.key to it.title },
+                previousCartLine = previousCartLine,
+                onCloseProduct = onCloseProduct,
+                onAddCustomized = onAddCustomized,
+                allShops = catalog?.shops.orEmpty(),
+                onAddProduct = onAddProduct,
+                onProductSelected = onProductSelected,
+                bargainingRepository = bargainingRepository,
+                onSignInRequested = onSignInRequested,
+                onAddNegotiated = onAddNegotiated,
             )
         }
     } else if (needsCatalog && catalogState is CatalogUiState.Loading) {
@@ -738,19 +844,6 @@ internal fun SequoContentStage(
             SequoErrorPanel(
                 kind = SequoErrorKind.Server,
                 onRetry = onReloadCatalog,
-            )
-        }
-    } else if (selectedProductListing != null && catalog != null) {
-        ProductDetailScreenColumn(modifier = modifier) {
-            ProductDetailContent(
-                listing = selectedProductListing,
-                onAddCustomized = onAddCustomized,
-                allShops = catalog.shops,
-                onAddProduct = onAddProduct,
-                onProductSelected = onProductSelected,
-                bargainingRepository = bargainingRepository,
-                onSignInRequested = onSignInRequested,
-                onAddNegotiated = onAddNegotiated,
             )
         }
     } else if (favoritesVisible && catalog != null) {
@@ -776,6 +869,7 @@ internal fun SequoContentStage(
             MarketShopDirectory(
                 catalog = catalog,
                 initialArea = marketPage.area,
+                onRefresh = onReloadCatalog,
                 onShopSelected = { onMarketPageChanged(MarketPage.Shop(it.marketKey, marketPage)) },
                 modifier = modifier,
             )
@@ -783,7 +877,7 @@ internal fun SequoContentStage(
     } else if (currentDestination == SequoSection.Markets && catalog != null && marketPage is MarketPage.Shop) {
         val shop = catalog.shops.firstOrNull { it.marketKey == marketPage.shopKey }
         if (shop != null) browseScrollStates.SaveableStateProvider("market-store:${shop.marketKey}") {
-            MarketShopCatalog(shop, onAddProduct, onProductSelected, modifier)
+            MarketShopCatalog(shop, loadShop, onAddProduct, onProductSelected, onReloadCatalog, modifier)
         }
     } else if (currentDestination == SequoSection.Home && catalog != null && catalog.products.isNotEmpty()) {
         HomeContent(

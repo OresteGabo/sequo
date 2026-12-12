@@ -349,7 +349,7 @@ internal fun FlashProductCard(
                     stackFooter = stackFooter,
                     uniformHeight = uniformHeight,
                     addLabel = addLabel,
-                    onAddClick = { if (hasOptions) onProductClick() else onAddProduct(product.id) },
+                    onAddClick = { if (product.needsDetailsBeforeAdding) onProductClick() else onAddProduct(product.id) },
                     onNegotiateClick = onNegotiateClick,
                 )
             }
@@ -400,17 +400,19 @@ private fun ListingProductFooter(
             )
             ListingPriceChip(product, onNegotiateClick, uniformHeight)
         }
-        IconButton(onClick = onAddClick, modifier = Modifier.size(48.dp).align(Alignment.Bottom)) {
-            Box(
-                modifier = Modifier.size(34.dp).background(colors.primaryContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.Add,
-                    contentDescription = "$addLabel ${product.name}",
-                    modifier = Modifier.size(19.dp),
-                    tint = colors.onPrimaryContainer,
-                )
+        if (product.availableForPurchase) {
+            IconButton(onClick = onAddClick, modifier = Modifier.size(48.dp).align(Alignment.Bottom)) {
+                Box(
+                    modifier = Modifier.size(34.dp).background(colors.primaryContainer, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = "$addLabel ${product.name}",
+                        modifier = Modifier.size(19.dp),
+                        tint = colors.onPrimaryContainer,
+                    )
+                }
             }
         }
     }
@@ -445,6 +447,10 @@ private fun ListingShopRating(shop: SequoShop, french: Boolean) {
 
 @Composable
 private fun ListingPriceChip(product: SequoProduct, onNegotiateClick: () -> Unit, uniformHeight: Boolean) {
+    if (!product.availableForPurchase) {
+        ProductAvailabilityLabel(product)
+        if (!product.isNegotiable) return
+    }
     val price = if (product.hasKnownPrice) formatProductPrice(product) else appText(Res.string.home_price_unavailable)
     val priceStyle = MaterialTheme.typography.labelLarge
     val minimumHeight = when {

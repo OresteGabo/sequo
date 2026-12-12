@@ -52,7 +52,7 @@ import dev.orestegabo.sequo.core.catalog.DeliveryAddressInput
 import dev.orestegabo.sequo.core.catalog.DeliveryModeOffer
 import dev.orestegabo.sequo.core.catalog.RelayDestination
 import dev.orestegabo.sequo.feature.settings.appText
-import dev.orestegabo.sequo.logic.displayLabel
+import dev.orestegabo.sequo.logic.selectedProductOptionLabels
 import dev.orestegabo.sequo.logic.formatCfa
 import dev.orestegabo.sequo.ui.components.SequoCard
 import sequo.shared.generated.resources.*
@@ -346,11 +346,7 @@ private fun CheckoutRelayEligibility(
 
 @Composable
 private fun CheckoutRelayEligibilityLine(line: CartLine, reason: String? = null) {
-    val options = line.selections.flatMap { selection ->
-        val group = line.product.customizations.firstOrNull { it.id == selection.groupId }
-            ?: return@flatMap emptyList()
-        group.options.filter { it.id in selection.optionIds }.map { it.displayLabel(group) }
-    }.joinToString()
+    val options = selectedProductOptionLabels(line.product.customizations, line.selections).joinToString()
     val detail = listOfNotNull(options.takeIf(String::isNotBlank), reason).joinToString(" · ")
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(

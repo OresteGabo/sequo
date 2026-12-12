@@ -1,5 +1,6 @@
 package dev.orestegabo.sequo.core.notification
 
+import dev.orestegabo.sequo.core.bargaining.BargainingThread
 import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
 import io.ktor.client.HttpClient
@@ -7,13 +8,56 @@ import io.ktor.client.call.body
 import io.ktor.client.request.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 @Serializable
 internal data class CustomerInboxMessage(
     val id: String, val recipientUserId: String, val appFamily: String,
     val eventType: String, val severity: String, val title: String, val body: String,
     val createdAt: String, val readAt: String? = null, val archivedAt: String? = null,
+    val actionUrl: String? = null,
+    val payload: String? = null,
 )
+
+internal enum class CustomerBargainingAlert { Counter, Accepted }
+
+internal val CustomerInboxMessage.bargainingAlert: CustomerBargainingAlert?
+    get() = if (appFamily == "SEQUO_CUSTOMER") when (eventType) {
+        "BARGAINING_COUNTERED" -> CustomerBargainingAlert.Counter
+        "BARGAINING_ACCEPTED" -> CustomerBargainingAlert.Accepted
+        else -> null
+    } else null
+
+internal enum class CustomerMerchantResponseKind { Accepted, Refused, Expired, Cancelled, CancellationReview }
+
+internal data class CustomerMerchantResponseAlert(val kind: CustomerMerchantResponseKind, val disposition: String?)
+
+internal fun CustomerInboxMessage.merchantResponseAlert(): CustomerMerchantResponseAlert? {
+    if (appFamily != "SEQUO_CUSTOMER" || eventType !in setOf(
+        "MERCHANT_ACCEPTED_ORDER", "MERCHANT_REJECTED_ORDER", "MERCHANT_SLA_WARNING",
+        "MERCHANT_CANCELLED_ORDER", "MERCHANT_CANCELLATION_REVIEW_REQUESTED",
+    )) return null
+    val values = payload?.let { raw -> runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() }
+    fun field(key: String) = runCatching { values?.get(key)?.jsonPrimitive?.contentOrNull }.getOrNull()
+    val kind = when (eventType) {
+        "MERCHANT_ACCEPTED_ORDER" -> CustomerMerchantResponseKind.Accepted
+        "MERCHANT_REJECTED_ORDER" -> CustomerMerchantResponseKind.Refused
+        "MERCHANT_CANCELLED_ORDER" -> CustomerMerchantResponseKind.Cancelled
+        "MERCHANT_CANCELLATION_REVIEW_REQUESTED" -> CustomerMerchantResponseKind.CancellationReview
+        else -> field("responseExpiredAt")?.takeIf(String::isNotBlank)?.let { CustomerMerchantResponseKind.Expired }
+            ?: return null
+    }
+    return CustomerMerchantResponseAlert(kind, field("responseDisposition") ?: field("disposition"))
+}
+
+private val BargainingThreadLink = Regex("sequo://bargaining/threads/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})")
+
+internal fun CustomerInboxMessage.bargainingThreadId(): String? =
+    actionUrl?.takeIf { bargainingAlert != null }?.let { BargainingThreadLink.matchEntire(it)?.groupValues?.get(1) }
+
 @Serializable private data class InboxAccount(val id: String, val active: Boolean = true, val status: String)
 internal class CustomerInboxSessionUnavailable : Exception("Inbox authentication is unavailable")
 internal enum class CustomerInboxAction { Read, Archive, Restore }
@@ -49,6 +93,16 @@ internal class CustomerInboxClient(
         rows.forEach(::validate)
         return rows.filter { it.appFamily == "SEQUO_CUSTOMER" }
     }
+    suspend fun bargainingThread(message: CustomerInboxMessage): BargainingThread {
+        require(message.recipientUserId == accountId)
+        val threadId = requireNotNull(message.bargainingThreadId())
+        val token = verifiedToken()
+        val thread = client.get(url("bargaining/threads/$threadId")) { bearerAuth(token) }.body<BargainingThread>()
+        current()
+        require(thread.id == threadId && thread.customerId == accountId && validId(thread.productId))
+        return thread
+    }
+
     suspend fun change(id: String, action: CustomerInboxAction): CustomerInboxMessage {
         require(validId(id)) { "Invalid notification identifier" }
         val token = verifiedToken()

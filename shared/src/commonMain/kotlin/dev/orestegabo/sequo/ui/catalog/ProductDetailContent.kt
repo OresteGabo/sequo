@@ -18,13 +18,20 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.bargaining.*
+import dev.orestegabo.sequo.core.catalog.CartLine
+import dev.orestegabo.sequo.core.catalog.ProductPurchaseProblem
+import dev.orestegabo.sequo.core.catalog.productPurchaseProblem
 import dev.orestegabo.sequo.data.*
 import dev.orestegabo.sequo.domain.*
+import dev.orestegabo.sequo.feature.settings.appCatalogText
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.logic.*
 import dev.orestegabo.sequo.model.*
@@ -40,83 +47,279 @@ import dev.orestegabo.sequo.ui.markets.*
 import dev.orestegabo.sequo.ui.orders.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import sequo.shared.generated.resources.*
 
 @Composable
 internal fun ProductDetailContent(
-    listing: SequoProductListing,
-    onAddCustomized: suspend (String, List<ProductOptionSelection>) -> Int?,
+    listing: SequoProductListing?,
+    notificationThread: BargainingThread?,
+    loadProduct: suspend (String) -> SequoProduct?,
+    loadShop: suspend (String) -> SequoShop?,
+    onBargainingEligibilityChanged: () -> Unit,
+    categoryTitles: Map<String, String>,
+    previousCartLine: CartLine?,
+    onCloseProduct: () -> Unit,
+    onAddCustomized: suspend (String, List<ProductOptionSelection>, String?) -> Int?,
     allShops: List<SequoShop>,
     onAddProduct: (String) -> Unit,
     onProductSelected: (SequoProductListing) -> Unit,
     bargainingRepository: BargainingRepository?,
     onSignInRequested: () -> Unit,
-    onAddNegotiated: suspend (String, List<ProductOptionSelection>, String) -> Int?,
+    onAddNegotiated: suspend (String, List<ProductOptionSelection>, String, String?) -> Int?,
 ) {
-    val product = listing.product
-    val shop = listing.shop
-    val suggestions = remember(listing, allShops) { similarProductListings(listing, allShops) }
+    val productId = listing?.product?.id ?: requireNotNull(previousCartLine).product.id
+    var availability by remember(productId) { mutableStateOf(ProductDetailAvailability.Checking) }
+    var latestProduct by remember(productId) { mutableStateOf<SequoProduct?>(null) }
+    var latestShop by remember(productId) { mutableStateOf<SequoShop?>(null) }
+    var refresh by remember(productId) { mutableStateOf(0) }
+    suspend fun refreshProduct() {
+        val loaded = loadProduct(productId)
+        val previouslyKnown = latestProduct ?: listing?.product
+        latestProduct = loaded
+        availability = when {
+            loaded == null -> ProductDetailAvailability.Unavailable
+            loaded.outOfStock -> ProductDetailAvailability.SoldOut
+            loaded.requiredChoicesUnavailable -> ProductDetailAvailability.OptionsUnavailable
+            loaded.canAcceptOrders == false && !loaded.hasKnownPrice -> ProductDetailAvailability.PriceUnavailable
+            loaded.canAcceptOrders == false -> ProductDetailAvailability.OrdersPaused
+            else -> ProductDetailAvailability.Available
+        }
+        if (previouslyKnown != null && previouslyKnown.isNegotiable != (loaded?.isNegotiable == true)) {
+            onBargainingEligibilityChanged()
+        }
+    }
+    LaunchedEffect(productId, refresh) {
+        try {
+            refreshProduct()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            availability = ProductDetailAvailability.Failed
+        }
+    }
+    val merchantId = latestProduct?.merchantId
+    LaunchedEffect(merchantId, refresh) {
+        if (merchantId != null) {
+            latestShop = try {
+                loadShop(merchantId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    fun applyPurchaseProblem(problem: ProductPurchaseProblem) {
+        availability = when (problem) {
+            ProductPurchaseProblem.OutOfStock -> ProductDetailAvailability.SoldOut
+            ProductPurchaseProblem.OfferUnavailable -> ProductDetailAvailability.Unavailable
+            ProductPurchaseProblem.SelectionUnavailable -> ProductDetailAvailability.OptionsChanged
+            ProductPurchaseProblem.OrdersPaused -> ProductDetailAvailability.OrdersPaused
+        }
+    }
+    fun checkAvailability() {
+        availability = ProductDetailAvailability.Checking
+        refresh++
+    }
+    val product = latestProduct ?: listing?.product
+    if (product == null || availability == ProductDetailAvailability.Unavailable) {
+        SequoCard(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (availability != ProductDetailAvailability.Unavailable) {
+                    Text(previousCartLine?.product?.name.orEmpty(), style = MaterialTheme.typography.headlineSmall)
+                }
+                ProductAvailabilityNotice(availability, ::checkAvailability, onCloseProduct)
+            }
+        }
+        return
+    }
+    val cachedShop = listing?.shop ?: allShops.firstOrNull { it.id != null && it.id == product.merchantId }
+    val shop = latestShop ?: if (availability == ProductDetailAvailability.OrdersPaused) cachedShop?.copy(openStatus = null) else cachedShop
+    val categoryTitle = product.categoryKey?.let { categoryTitles[it] ?: it }
     ProductDetailHero(product)
     Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ProductDetailInfoCard(
-            listing = listing,
+            product = product,
+            categoryTitle = categoryTitle,
+            availability = availability,
+            previousCartLine = previousCartLine,
+            onCheckAvailability = ::checkAvailability,
+            onRefreshProduct = ::refreshProduct,
+            onPurchaseProblem = ::applyPurchaseProblem,
+            onCloseProduct = onCloseProduct,
             onAddCustomized = onAddCustomized,
-            onAddProduct = onAddProduct,
             bargainingRepository = bargainingRepository,
+            notificationThread = notificationThread?.takeIf { it.productId == productId },
             onSignInRequested = onSignInRequested,
             onAddNegotiated = onAddNegotiated,
         )
-        ProductSellerCard(shop = shop)
-        ProductSuggestionsSection(
-            current = listing,
-            allShops = allShops,
-            suggestions = suggestions,
-            onAddProduct = onAddProduct,
-            onProductSelected = onProductSelected,
-        )
+        if (shop != null) {
+            val liveListing = SequoProductListing(shop, product)
+            val suggestions = remember(liveListing, allShops) { similarProductListings(liveListing, allShops) }
+            ProductSellerCard(shop = shop)
+            ProductSuggestionsSection(
+                current = liveListing,
+                allShops = allShops,
+                suggestions = suggestions,
+                onAddProduct = onAddProduct,
+                onProductSelected = onProductSelected,
+            )
+        }
+    }
+}
+
+private enum class ProductDetailAvailability {
+    Checking, Available, SoldOut, Unavailable, OptionsUnavailable, OptionsChanged, OrdersPaused, PriceUnavailable, Failed,
+}
+
+@Composable
+internal fun ProductAvailabilityLabel(product: SequoProduct, onDark: Boolean = false) {
+    val label = when {
+        product.outOfStock -> Res.string.catalog_product_sold_out
+        product.requiredChoicesUnavailable -> Res.string.food_required_options_unavailable
+        product.canAcceptOrders == false && !product.hasKnownPrice -> Res.string.home_price_unavailable
+        product.canAcceptOrders == false -> Res.string.catalog_shop_not_accepting_orders
+        else -> return
+    }
+    Text(appText(label), style = MaterialTheme.typography.labelMedium,
+        color = if (onDark) Color.White else MaterialTheme.colorScheme.error)
+}
+
+@Composable
+private fun ProductAvailabilityNotice(
+    availability: ProductDetailAvailability,
+    onCheckAvailability: () -> Unit,
+    onCloseProduct: () -> Unit,
+) {
+    val message = when (availability) {
+        ProductDetailAvailability.Checking -> Res.string.catalog_product_checking
+        ProductDetailAvailability.SoldOut -> Res.string.catalog_product_sold_out
+        ProductDetailAvailability.Unavailable -> Res.string.catalog_product_unavailable
+        ProductDetailAvailability.OptionsUnavailable -> Res.string.food_required_options_unavailable
+        ProductDetailAvailability.OptionsChanged -> Res.string.catalog_product_options_changed
+        ProductDetailAvailability.OrdersPaused -> Res.string.catalog_shop_not_accepting_orders
+        ProductDetailAvailability.PriceUnavailable -> Res.string.home_price_unavailable
+        ProductDetailAvailability.Failed -> Res.string.catalog_product_check_failed
+        ProductDetailAvailability.Available -> return
+    }
+    Text(
+        appText(message),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (availability == ProductDetailAvailability.Checking) MaterialTheme.colorScheme.onSurfaceVariant
+            else MaterialTheme.colorScheme.error,
+    )
+    when (availability) {
+        ProductDetailAvailability.Checking -> Unit
+        ProductDetailAvailability.Unavailable -> TextButton(onClick = onCloseProduct) { Text(appText(Res.string.cd_back)) }
+        else -> TextButton(onClick = onCheckAvailability) { Text(appText(Res.string.cart_refresh)) }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProductDetailInfoCard(
-    listing: SequoProductListing,
-    onAddCustomized: suspend (String, List<ProductOptionSelection>) -> Int?,
-    onAddProduct: (String) -> Unit,
+    product: SequoProduct,
+    categoryTitle: String?,
+    availability: ProductDetailAvailability,
+    previousCartLine: CartLine?,
+    onCheckAvailability: () -> Unit,
+    onRefreshProduct: suspend () -> Unit,
+    onPurchaseProblem: (ProductPurchaseProblem) -> Unit,
+    onCloseProduct: () -> Unit,
+    onAddCustomized: suspend (String, List<ProductOptionSelection>, String?) -> Int?,
     bargainingRepository: BargainingRepository?,
+    notificationThread: BargainingThread?,
     onSignInRequested: () -> Unit,
-    onAddNegotiated: suspend (String, List<ProductOptionSelection>, String) -> Int?,
+    onAddNegotiated: suspend (String, List<ProductOptionSelection>, String, String?) -> Int?,
 ) {
-    val product = listing.product
-    var acceptedThreadId by remember(product.id, bargainingRepository) { mutableStateOf<String?>(null) }
+    var acceptedThreadId by remember(product.id, bargainingRepository, notificationThread?.id) {
+        mutableStateOf(notificationThread?.takeIf { it.accepted }?.id)
+    }
+    var adding by remember(product.id) { mutableStateOf(false) }
+    var addFailed by remember(product.id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     SequoCard(shape = RoundedCornerShape(24.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(product.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(formatProductPrice(product), style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                product.originalPriceCfa?.takeIf { product.hasDiscount }?.let {
-                    Text(formatCfa(it), style = MaterialTheme.typography.bodyMedium,
-                        textDecoration = TextDecoration.LineThrough, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!categoryTitle.isNullOrBlank()) {
+                Text(appCatalogText(categoryTitle), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            product.publicReference?.let { reference ->
+                Text(appText(Res.string.catalog_product_reference).replace("{reference}", reference),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val productConfirmed = availability != ProductDetailAvailability.Checking &&
+                availability != ProductDetailAvailability.Failed
+            if (availability == ProductDetailAvailability.Available || (productConfirmed && product.isNegotiable)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(formatProductPrice(product), style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    product.originalPriceCfa?.takeIf { product.hasDiscount }?.let {
+                        Text(formatCfa(it), style = MaterialTheme.typography.bodyMedium,
+                            textDecoration = TextDecoration.LineThrough, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    ProductDiscountBadge(product)
                 }
-                ProductDiscountBadge(product)
             }
             if (product.detail.isNotBlank()) Text(product.detail, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (product.optionHint.isNotBlank()) Text(product.optionHint, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (product.isNegotiable) {
-                ProductBargainingPanel(product, bargainingRepository, onSignInRequested) { acceptedThreadId = it }
+            if (productConfirmed && (product.isNegotiable || bargainingRepository != null)) {
+                ProductBargainingPanel(
+                    product = product,
+                    repository = bargainingRepository,
+                    notificationThread = notificationThread,
+                    onSignInRequested = onSignInRequested,
+                    onRefreshProduct = onRefreshProduct,
+                    onAcceptedThreadChanged = { acceptedThreadId = it },
+                )
             }
-            if (product.customizations.isEmpty() && acceptedThreadId == null) {
-                SequoPrimaryButton(appText(Res.string.home_add), { onAddProduct(listing.product.id) }, Modifier.fillMaxWidth())
+            if (availability != ProductDetailAvailability.Available) {
+                ProductAvailabilityNotice(availability, onCheckAvailability, onCloseProduct)
+                return@Column
+            }
+            if (previousCartLine != null) {
+                Text(appText(Res.string.cart_stale_options_new_line), style = MaterialTheme.typography.bodySmall)
+            }
+            if (!product.needsDetailsBeforeAdding && acceptedThreadId == null && previousCartLine == null) {
+                if (addFailed) Text(appText(Res.string.product_option_error), color = MaterialTheme.colorScheme.error)
+                SequoPrimaryButton(
+                    label = appText(Res.string.home_add), modifier = Modifier.fillMaxWidth(), enabled = !adding,
+                    onClick = {
+                        adding = true
+                        addFailed = false
+                        scope.launch {
+                            try {
+                                onAddCustomized(product.id, emptyList(), null)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                val problem = error.productPurchaseProblem()
+                                if (problem == null) addFailed = true else onPurchaseProblem(problem)
+                            } finally {
+                                adding = false
+                            }
+                        }
+                    },
+                )
             } else {
-                ProductOptionsPanel(listing.product, showPricePreview = acceptedThreadId == null) { productId, selections ->
+                ProductOptionsPanel(
+                    product = product,
+                    showPricePreview = acceptedThreadId == null,
+                    initialSelections = previousCartLine?.selections.orEmpty(),
+                    initialPreparationNote = previousCartLine?.preparationNote,
+                    onPurchaseProblem = onPurchaseProblem,
+                ) { productId, selections, note ->
                     val threadId = acceptedThreadId
-                    if (threadId == null) onAddCustomized(productId, selections)
-                    else onAddNegotiated(productId, selections, threadId)
+                    if (threadId == null) onAddCustomized(productId, selections, note)
+                    else onAddNegotiated(productId, selections, threadId, note)
                 }
             }
         }
