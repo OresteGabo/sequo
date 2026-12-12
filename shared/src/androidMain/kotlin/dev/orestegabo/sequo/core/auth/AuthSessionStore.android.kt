@@ -38,9 +38,17 @@ private class AndroidAuthSessionStore(
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
-    override suspend fun save(session: AuthSession) {
+    override suspend fun save(session: AuthSession) = store(session, clearRememberedUser = false)
+
+    override suspend fun saveSignIn(session: AuthSession) = store(session, clearRememberedUser = true)
+
+    private fun store(session: AuthSession, clearRememberedUser: Boolean) {
         preferences.edit()
             .putString(AuthSessionKey, json.encodeToString(session))
+            .apply {
+                session.registeredDeviceId?.let { putString(RegisteredDeviceKey, it) }
+                if (clearRememberedUser) remove(RememberedUserKey)
+            }
             .apply()
     }
 
@@ -48,6 +56,8 @@ private class AndroidAuthSessionStore(
         preferences.getString(AuthSessionKey, null)?.let { encodedSession ->
             runCatching { json.decodeFromString<AuthSession>(encodedSession) }.getOrNull()
         }
+
+    override suspend fun getRegisteredDeviceId(): String? = preferences.getString(RegisteredDeviceKey, null)
 
     override suspend fun saveRememberedUser(user: CurrentUser) {
         preferences.edit()
@@ -70,6 +80,7 @@ private class AndroidAuthSessionStore(
     private companion object {
         const val AuthSessionKey = "auth_session"
         const val RememberedUserKey = "remembered_user"
+        const val RegisteredDeviceKey = "registered_device_id"
     }
 }
 

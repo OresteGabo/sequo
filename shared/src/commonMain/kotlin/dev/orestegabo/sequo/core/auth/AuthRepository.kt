@@ -5,6 +5,15 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+class AuthSignInAttempt internal constructor(
+    internal val deviceId: String,
+    internal val previousRefreshToken: String? = null,
+) {
+    val usesPreviousSessionProof: Boolean get() = previousRefreshToken != null
+}
 
 class AuthRepository(
     private val authApiClient: AuthApiClient,
@@ -14,38 +23,65 @@ class AuthRepository(
 ) {
     private val sessionMutation = Mutex()
 
+    suspend fun prepareSignIn(
+        confirmedAccountSwitch: Boolean = false,
+        forceFreshRegistration: Boolean = false,
+    ): AuthSignInAttempt = sessionMutation.withLock {
+        require(confirmedAccountSwitch || !forceFreshRegistration)
+        val saved = sessionStore.get()
+        if (!confirmedAccountSwitch) return@withLock AuthSignInAttempt(registeredDeviceId(saved))
+
+        val proof = saved?.refreshToken?.takeIf { it.isNotBlank() }
+        if (forceFreshRegistration || proof == null) AuthSignInAttempt(freshDeviceId())
+        else AuthSignInAttempt(registeredDeviceId(saved), proof)
+    }
+
     suspend fun testAccountsAvailable() = authApiClient.testAccountsAvailable()
-    suspend fun loginWithTestAccount(username:String,password:String): AuthSession = sessionMutation.withLock {
-        authApiClient.loginWithTestAccount(username,password).also { saveSession(it) }
+    suspend fun loginWithTestAccount(
+        username: String,
+        password: String,
+        attempt: AuthSignInAttempt? = null,
+    ): AuthSession = sessionMutation.withLock {
+        val signIn = attempt ?: AuthSignInAttempt(registeredDeviceId())
+        val session = authApiClient.loginWithTestAccount(username, password, signIn.deviceId, proofFor(signIn))
+        saveSignIn(session, signIn.deviceId)
     }
 
     suspend fun loginWithDemo(accessCode: String): AuthSession = sessionMutation.withLock {
-        authApiClient.loginWithDemo(accessCode).also { saveSession(it) }
+        val deviceId = registeredDeviceId()
+        saveSignIn(authApiClient.loginWithDemo(accessCode, deviceId), deviceId)
     }
 
     suspend fun localFixtureAccounts(): List<LocalFixtureAccount> = authApiClient.localFixtureAccounts()
 
     suspend fun loginWithLocalFixture(accountKey: String): AuthSession = sessionMutation.withLock {
-        authApiClient.loginWithLocalFixture(accountKey).also { saveSession(it) }
+        val deviceId = registeredDeviceId()
+        saveSignIn(authApiClient.loginWithLocalFixture(accountKey, deviceId), deviceId)
     }
 
-    suspend fun loginWithGoogle(idToken: String): AuthSession = sessionMutation.withLock {
+    suspend fun loginWithGoogle(idToken: String, attempt: AuthSignInAttempt? = null): AuthSession = sessionMutation.withLock {
         if (idToken.isBlank()) {
             throw GoogleIdTokenMissingException()
         }
 
-        logger.logGoogleIdToken(idToken)
-        val response = authApiClient.loginWithGoogle(idToken)
+        val signIn = attempt ?: AuthSignInAttempt(registeredDeviceId())
+        val response = authApiClient.loginWithGoogle(idToken, signIn.deviceId, proofFor(signIn))
         logger.logBackendStatus(response.statusCode)
-        saveSession(response.session)
-        response.session
+        saveSignIn(response.session, signIn.deviceId)
     }
 
-    suspend fun appleSignInChallenge(): AppleSignInChallenge = authApiClient.appleSignInChallenge()
+    suspend fun appleSignInChallenge(attempt: AuthSignInAttempt? = null): AppleSignInChallenge =
+        authApiClient.appleSignInChallenge((attempt ?: prepareSignIn()).deviceId)
 
-    suspend fun loginWithApple(idToken: String, challengeId: String): AuthSession = sessionMutation.withLock {
+    suspend fun loginWithApple(
+        idToken: String,
+        challengeId: String,
+        attempt: AuthSignInAttempt? = null,
+    ): AuthSession = sessionMutation.withLock {
         require(idToken.isNotBlank() && challengeId.isNotBlank())
-        authApiClient.loginWithApple(idToken, challengeId).session.also { saveSession(it) }
+        val signIn = attempt ?: AuthSignInAttempt(registeredDeviceId())
+        val session = authApiClient.loginWithApple(idToken, challengeId, signIn.deviceId, proofFor(signIn)).session
+        saveSignIn(session, signIn.deviceId)
     }
 
     suspend fun loginWithFacebook(accessToken: String): AuthSession = sessionMutation.withLock {
@@ -53,22 +89,20 @@ class AuthRepository(
             throw FacebookAccessTokenMissingException()
         }
 
-        val response = authApiClient.loginWithFacebook(accessToken)
+        val deviceId = registeredDeviceId()
+        val response = authApiClient.loginWithFacebook(accessToken, deviceId)
         logger.logBackendStatus(response.statusCode, "Facebook")
-        saveSession(response.session)
-        response.session
+        saveSignIn(response.session, deviceId)
     }
 
     suspend fun signUpWithEmail(email: String, password: String, name: String?): AuthSession = sessionMutation.withLock {
         val response = authApiClient.signUpWithEmail(email = email, password = password, name = name)
-        saveSession(response.session)
-        response.session
+        saveSignIn(response.session)
     }
 
     suspend fun loginWithEmail(email: String, password: String): AuthSession = sessionMutation.withLock {
         val response = authApiClient.loginWithEmail(email = email, password = password)
-        saveSession(response.session)
-        response.session
+        saveSignIn(response.session)
     }
 
     internal suspend fun savedAddresses(): List<SavedDeliveryAddress> {
@@ -89,12 +123,28 @@ class AuthRepository(
                 authApiClient.currentUser(session.accessToken)
             } catch (error: AuthApiException) {
                 if (error.statusCode != 401) throw error
-                val refreshed = authApiClient.refreshSession(session.refreshToken)
-                saveSession(refreshed)
+                val refreshed = refreshAndSave(session.refreshToken, registeredDeviceId(session))
                 authApiClient.currentUser(refreshed.accessToken)
             }
             sessionStore.saveRememberedUser(user)
             user
+        } catch (error: AuthApiException) {
+            if (error.endsLocalSession) clearStoredSession()
+            throw error
+        }
+    }
+
+    suspend fun restoreUnlockedSession(refreshToken: String): CurrentUser = sessionMutation.withLock {
+        val saved = sessionStore.get()
+        if (!secureSessionCache.hasCurrentRefreshToken(refreshToken) ||
+            (saved != null && saved.refreshToken != refreshToken)
+        ) {
+            throw AuthApiException(409, AuthUserMessage.SessionRestoreFailed)
+        }
+
+        try {
+            val refreshed = refreshAndSave(refreshToken, registeredDeviceId(saved), recoveringCache = saved == null)
+            authApiClient.currentUser(refreshed.accessToken).also { sessionStore.saveRememberedUser(it) }
         } catch (error: AuthApiException) {
             if (error.endsLocalSession) clearStoredSession()
             throw error
@@ -152,10 +202,44 @@ class AuthRepository(
         authApiClient.close()
     }
 
-    private suspend fun saveSession(session: AuthSession) {
-        sessionStore.save(session)
-        secureSessionCache.cache(session)
+    private suspend fun registeredDeviceId(): String = registeredDeviceId(sessionStore.get())
+
+    private suspend fun registeredDeviceId(session: AuthSession?): String =
+        session?.registeredDeviceId ?: sessionStore.getRegisteredDeviceId() ?: authApiClient.initialDeviceId
+
+    private suspend fun proofFor(attempt: AuthSignInAttempt): String? {
+        val expected = attempt.previousRefreshToken ?: return null
+        val saved = sessionStore.get()
+        return expected.takeIf { it == saved?.refreshToken && attempt.deviceId == registeredDeviceId(saved) }
     }
+
+    private suspend fun refreshAndSave(refreshToken: String, deviceId: String, recoveringCache: Boolean = false): AuthSession {
+        val session = authApiClient.refreshSession(refreshToken, deviceId).copy(registeredDeviceId = deviceId)
+        withContext(NonCancellable) {
+            if (recoveringCache) sessionStore.saveSignIn(session) else sessionStore.save(session)
+            updateBiometricCache(session)
+        }
+        return session
+    }
+
+    private suspend fun saveSignIn(session: AuthSession, deviceId: String? = null): AuthSession = withContext(NonCancellable) {
+        val registered = session.copy(registeredDeviceId = deviceId)
+        sessionStore.saveSignIn(registered)
+        updateBiometricCache(registered)
+        registered
+    }
+
+    private suspend fun updateBiometricCache(session: AuthSession) {
+        try {
+            secureSessionCache.cache(session)
+        } catch (_: Exception) {
+            // The primary session is already saved. An old cache must never restore a replaced account.
+            runCatching { secureSessionCache.clearSession() }
+        }
+    }
+
+    @OptIn(ExperimentalUuidApi::class)
+    private fun freshDeviceId(): String = "sequo-${Uuid.random()}"
 }
 
 internal val AuthApiException.endsLocalSession: Boolean
@@ -170,10 +254,6 @@ class FacebookAccessTokenMissingException : Exception(
 )
 
 object AuthDebugLogger {
-    fun logGoogleIdToken(idToken: String) {
-        println("Google sign-in idToken present=${idToken.isNotBlank()} length=${idToken.length}")
-    }
-
     fun logBackendStatus(statusCode: Int, provider: String = "Google") {
         println("$provider backend login status=$statusCode")
     }

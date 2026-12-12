@@ -3,6 +3,11 @@
     <string name="auth_sign_in_with">Sign in with</string>
     <string name="auth_continue_guest">Continue as a guest</string>
     <string name="auth_continue_as">Continue as %1$s</string>
+    <string name="auth_continue_saved_account">Continue with saved account</string>
+    <string name="auth_switch_account_detail">Choose the account you want to use on this device.</string>
+    <string name="auth_switch_account_confirm_title">Switch account?</string>
+    <string name="auth_switch_account_confirm_detail">Switching signs you out of this account on this device.</string>
+    <string name="auth_switch_account_confirm_named">Switching signs you out of %1$s on this device.</string>
     <string name="auth_terms_prefix">By continuing you accept</string>
     <string name="auth_privacy_terms">Privacy &amp; Terms</string>
     <string name="auth_more_options">More sign-in options</string>
@@ -307,6 +312,7 @@
     <string name="account_provider_passkey">Passkey</string>
     <string name="account_unknown">unknown</string>
     <string name="account_sign_out">Sign out</string>
+    <string name="account_switch">Switch account</string>
     <string name="food_required_options_unavailable">Required choices are unavailable for this item.</string>
     <string name="food_optional_options_unavailable">No optional choices are available.</string>
     <string name="food_optional_choice_limit">Optional · Maximum {max}</string>

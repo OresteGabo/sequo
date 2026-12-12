@@ -11,6 +11,9 @@ class SecureSessionCache(
     suspend fun hasCachedRefreshToken(): Boolean =
         tokenStorage.getRefreshToken()?.isNotBlank() == true
 
+    internal suspend fun hasCurrentRefreshToken(unlockedToken: String): Boolean =
+        unlockedToken.isNotBlank() && tokenStorage.getRefreshToken() == unlockedToken
+
     suspend fun unlockCachedSession(
         promptConfig: BiometricPromptConfig = BiometricPromptConfig(),
     ): SecureSessionUnlockResult {

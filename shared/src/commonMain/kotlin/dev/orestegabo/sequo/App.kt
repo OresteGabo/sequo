@@ -28,6 +28,7 @@ import dev.orestegabo.sequo.core.auth.AuthApiClient
 import dev.orestegabo.sequo.core.auth.AuthApiException
 import dev.orestegabo.sequo.core.auth.AuthUserMessage
 import dev.orestegabo.sequo.core.auth.AuthRepository
+import dev.orestegabo.sequo.core.auth.AuthSignInAttempt
 import dev.orestegabo.sequo.core.auth.BiometricPromptConfig
 import dev.orestegabo.sequo.core.auth.LocalFixtureAccount
 import dev.orestegabo.sequo.core.auth.CurrentUser
@@ -40,6 +41,7 @@ import dev.orestegabo.sequo.core.auth.rememberAuthDeviceId
 import dev.orestegabo.sequo.core.auth.rememberAuthSessionStore
 import dev.orestegabo.sequo.core.auth.rememberBiometricAuthenticator
 import dev.orestegabo.sequo.core.auth.rememberSecureTokenStorage
+import dev.orestegabo.sequo.feature.auth.AccountSwitchConfirmationDialog
 import dev.orestegabo.sequo.feature.auth.AuthScreen
 import dev.orestegabo.sequo.feature.legal.LegalInitialTab
 import dev.orestegabo.sequo.feature.legal.LegalScreen
@@ -52,6 +54,7 @@ import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.feature.settings.rememberAppPreferencesStore
 import dev.orestegabo.sequo.feature.splash.SplashScreen
+import dev.orestegabo.sequo.model.SequoSection
 import dev.orestegabo.sequo.theme.SequoTheme
 import dev.orestegabo.sequo.ui.app.SequoShell
 import kotlinx.coroutines.CancellationException
@@ -147,6 +150,10 @@ private fun SequoApp(
     var appleSignInInProgress by remember { mutableStateOf(false) }
     var emailAuthInProgress by remember { mutableStateOf(false) }
     var sessionRestoreChecked by remember { mutableStateOf(false) }
+    var choosingAccount by remember { mutableStateOf(false) }
+    var returnToSettings by remember { mutableStateOf(false) }
+    var savedSessionAvailable by remember { mutableStateOf(false) }
+    var pendingAccountSwitch by remember { mutableStateOf<AccountSwitchRequest?>(null) }
     var currentUser by remember { mutableStateOf<CurrentUser?>(null) }
     var rememberedUser by remember { mutableStateOf<CurrentUser?>(null) }
     val authSessionStore = rememberAuthSessionStore()
@@ -197,6 +204,10 @@ private fun SequoApp(
         rememberedUser = null
         isAuthenticated = false
         guestMode = false
+        choosingAccount = false
+        returnToSettings = false
+        savedSessionAvailable = false
+        pendingAccountSwitch = null
         authErrorMessage = null
         if (revokeServer) {
             runCatching { authRepository.logout() }
@@ -234,6 +245,72 @@ private fun SequoApp(
         null
     }
 
+    fun enterAccount(user: CurrentUser) {
+        currentUser = user
+        rememberedUser = user
+        isAuthenticated = true
+        guestMode = false
+        choosingAccount = false
+        savedSessionAvailable = true
+        authErrorMessage = null
+    }
+
+    suspend fun finishSignIn() {
+        // The new credentials are already stored. Never show the former profile with them.
+        currentUser = null
+        rememberedUser = null
+        isAuthenticated = false
+        choosingAccount = false
+        returnToSettings = false
+        savedSessionAvailable = true
+        val user = checkNotNull(authRepository.currentUser())
+        authRepository.rememberUser(user)
+        enterAccount(user)
+    }
+
+    suspend fun signInWithDevice(
+        fallback: String,
+        authenticate: suspend (AuthSignInAttempt) -> Boolean,
+    ) {
+        val signedIn = try {
+            authenticate(authRepository.prepareSignIn())
+        } catch (error: AuthApiException) {
+            if (!error.isDeviceSessionConflict) throw error
+            pendingAccountSwitch = AccountSwitchRequest(fallback, authenticate)
+            return
+        }
+        if (signedIn) finishSignIn()
+    }
+
+    fun confirmAccountSwitch(request: AccountSwitchRequest) {
+        if (pendingAccountSwitch !== request) return
+        pendingAccountSwitch = null
+        emailAuthInProgress = true
+        scope.launch {
+            try {
+                val attempt = authRepository.prepareSignIn(confirmedAccountSwitch = true)
+                val signedIn = try {
+                    request.authenticate(attempt)
+                } catch (error: AuthApiException) {
+                    if (!error.isDeviceSessionConflict || !attempt.usesPreviousSessionProof) throw error
+                    request.authenticate(authRepository.prepareSignIn(
+                        confirmedAccountSwitch = true,
+                        forceFreshRegistration = true,
+                    ))
+                }
+                if (signedIn) finishSignIn()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                authErrorMessage = userFacingAuthError(error, request.fallback, language)
+            } finally {
+                emailAuthInProgress = false
+            }
+        }
+    }
+
+    fun authInProgress(): Boolean = emailAuthInProgress || googleSignInInProgress || appleSignInInProgress
+
     LaunchedEffect(authRepository) {
         try {
             rememberedUser = authRepository.getRememberedUser()
@@ -244,55 +321,10 @@ private fun SequoApp(
 
             val restoredUser = restoreAccountSession()
             if (restoredUser != null) {
-                currentUser = restoredUser
-                rememberedUser = restoredUser
-                isAuthenticated = true
-                guestMode = false
-                authErrorMessage = null
-                sessionRestoreChecked = true
-                return@LaunchedEffect
-            }
-
-            isAuthenticated = false
-            if (authRepository.hasCachedRefreshToken()) {
-                when (val unlockResult = authRepository.unlockCachedSession(
-                    BiometricPromptConfig(
-                        title = biometricPromptTitle,
-                        subtitle = biometricPromptSubtitle,
-                        negativeButtonText = biometricPromptCancel,
-                    ),
-                )) {
-                    is SecureSessionUnlockResult.Unlocked -> {
-                        val user = restoreAccountSession()
-                        currentUser = user
-                        user?.let {
-                            rememberedUser = it
-                            authRepository.rememberUser(it)
-                        }
-                        isAuthenticated = user != null
-                        guestMode = false
-                        authErrorMessage = if (user == null) signInAgain else null
-                    }
-                    SecureSessionUnlockResult.Cancelled,
-                    SecureSessionUnlockResult.NoCachedSession,
-                    -> {
-                        currentUser = null
-                        isAuthenticated = false
-                        guestMode = false
-                    }
-                    is SecureSessionUnlockResult.Unavailable -> {
-                        currentUser = null
-                        isAuthenticated = false
-                        guestMode = false
-                        authErrorMessage = biometricUnavailable
-                    }
-                    is SecureSessionUnlockResult.Failed -> {
-                        currentUser = null
-                        isAuthenticated = false
-                        guestMode = false
-                        authErrorMessage = biometricFailed
-                    }
-                }
+                enterAccount(restoredUser)
+            } else {
+                isAuthenticated = false
+                savedSessionAvailable = authRepository.getSavedSession() != null || authRepository.hasCachedRefreshToken()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -309,18 +341,22 @@ private fun SequoApp(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val account = currentUser
         if (account != null && isAuthenticated && sessionRestoreChecked && !deletionInProgress &&
-            !sessionClosing && !sessionRevalidationInProgress
+            !sessionClosing && !sessionRevalidationInProgress && !choosingAccount && !authInProgress()
         ) {
             sessionRevalidationInProgress = true
             scope.launch {
                 try {
-                    if (authRepository.restoreSavedSession() == null && currentUser === account && !deletionInProgress) {
+                    if (authRepository.restoreSavedSession() == null && currentUser === account &&
+                        !deletionInProgress && !choosingAccount && !authInProgress()
+                    ) {
                         closeSignedInSession(sessionRevoked = true)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: AuthApiException) {
-                    if (error.endsLocalSession && currentUser === account && !deletionInProgress) {
+                    if (error.endsLocalSession && currentUser === account &&
+                        !deletionInProgress && !choosingAccount && !authInProgress()
+                    ) {
                         closeSignedInSession(sessionRevoked = true)
                     }
                 } catch (_: Exception) {
@@ -351,7 +387,7 @@ private fun SequoApp(
         return
     }
 
-    if (!isAuthenticated && !guestMode) {
+    if (choosingAccount || (!isAuthenticated && !guestMode)) {
         CompositionLocalProvider(LocalAppLanguage provides language) {
             AuthScreen(
                 language = language,
@@ -360,133 +396,132 @@ private fun SequoApp(
                 localFixtureAccounts = localFixtureAccounts,
                 testAccountsAvailable = authRepository::testAccountsAvailable,
                 onTestAccountLogin = { username, password ->
-                    clearSuggestedAccountSession()
-                    authRepository.loginWithTestAccount(username,password)
-                    val user=checkNotNull(authRepository.currentUser())
-                    authRepository.rememberUser(user)
-                    currentUser=user;rememberedUser=user;isAuthenticated=true;guestMode=false
+                    check(!authInProgress() && pendingAccountSwitch == null)
+                    emailAuthInProgress = true
+                    authErrorMessage = null
+                    try {
+                        signInWithDevice(emailSignInFailed) { attempt ->
+                            authRepository.loginWithTestAccount(username, password, attempt = attempt)
+                            true
+                        }
+                    } finally {
+                        emailAuthInProgress = false
+                    }
                 },
                 onDemoLogin = { code ->
-                    if (emailAuthInProgress || googleSignInInProgress || appleSignInInProgress) return@AuthScreen
+                    if (authInProgress()) return@AuthScreen
+                    emailAuthInProgress = true
+                    authErrorMessage = null
                     scope.launch {
-                        emailAuthInProgress = true
-                        authErrorMessage = null
                         try {
-                            clearSuggestedAccountSession()
                             authRepository.loginWithDemo(code)
-                            val user = checkNotNull(authRepository.currentUser())
-                            authRepository.rememberUser(user)
-                            currentUser = user
-                            rememberedUser = user
-                            isAuthenticated = true
-                            guestMode = false
+                            finishSignIn()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
                             authErrorMessage = userFacingAuthError(error, emailSignInFailed, language)
-                        } finally { emailAuthInProgress = false }
-                    }
-                },
-                onLocalFixtureLogin = { account ->
-                    if (emailAuthInProgress || googleSignInInProgress || appleSignInInProgress) return@AuthScreen
-                    scope.launch {
-                        emailAuthInProgress = true
-                        authErrorMessage = null
-                        try {
-                            clearSuggestedAccountSession()
-                            authRepository.loginWithLocalFixture(account.key)
-                            val user = checkNotNull(authRepository.currentUser())
-                            authRepository.rememberUser(user)
-                            currentUser = user
-                            rememberedUser = user
-                            isAuthenticated = true
-                            guestMode = false
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            authErrorMessage = userFacingAuthError(error, emailSignInFailed, language)
-                        } finally { emailAuthInProgress = false }
-                    }
-                },
-                rememberedUser = rememberedUser,
-                onContinueRememberedUser = {
-                    if (emailAuthInProgress || googleSignInInProgress || appleSignInInProgress) return@AuthScreen
-                    scope.launch {
-                        emailAuthInProgress = true
-                        authErrorMessage = null
-                        try {
-                            runCatching {
-                                authRepository.restoreSavedSession()
-                            }.onSuccess { user ->
-                                if (user != null) {
-                                    currentUser = user
-                                    rememberedUser = user
-                                    isAuthenticated = true
-                                    guestMode = false
-                                } else {
-                                    authErrorMessage = signInAgain
-                                }
-                            }.onFailure { error ->
-                                if (error is CancellationException) throw error
-                                if (error is AuthApiException && error.endsLocalSession) {
-                                    clearSuggestedAccountSession(revokeServer = false)
-                                }
-                                authErrorMessage = userFacingAuthError(error, signInAgain, language)
-                            }
                         } finally {
                             emailAuthInProgress = false
                         }
                     }
                 },
-                onEmailLogin = { email, password ->
-                    if (emailAuthInProgress) return@AuthScreen
+                onLocalFixtureLogin = { account ->
+                    if (authInProgress()) return@AuthScreen
+                    emailAuthInProgress = true
+                    authErrorMessage = null
                     scope.launch {
-                        emailAuthInProgress = true
-                        authErrorMessage = null
                         try {
-                            clearSuggestedAccountSession()
-                            runCatching {
-                                authRepository.loginWithEmail(email, password)
-                                authRepository.currentUser()
-                            }.onSuccess { user ->
-                                currentUser = user
-                                user?.let {
-                                    rememberedUser = it
-                                    authRepository.rememberUser(it)
+                            authRepository.loginWithLocalFixture(account.key)
+                            finishSignIn()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            authErrorMessage = userFacingAuthError(error, emailSignInFailed, language)
+                        } finally {
+                            emailAuthInProgress = false
+                        }
+                    }
+                },
+                rememberedUser = rememberedUser.takeIf { savedSessionAvailable },
+                hasSavedSession = savedSessionAvailable,
+                onContinueRememberedUser = {
+                    if (authInProgress()) return@AuthScreen
+                    emailAuthInProgress = true
+                    authErrorMessage = null
+                    scope.launch {
+                        try {
+                            val user = authRepository.restoreSavedSession()
+                            if (user != null) {
+                                enterAccount(user)
+                            } else {
+                                val unlocked = authRepository.unlockCachedSession(
+                                    BiometricPromptConfig(
+                                        title = biometricPromptTitle,
+                                        subtitle = biometricPromptSubtitle,
+                                        negativeButtonText = biometricPromptCancel,
+                                    ),
+                                )
+                                when (unlocked) {
+                                    is SecureSessionUnlockResult.Unlocked ->
+                                        enterAccount(authRepository.restoreUnlockedSession(unlocked.refreshToken))
+                                    SecureSessionUnlockResult.Cancelled -> Unit
+                                    SecureSessionUnlockResult.NoCachedSession -> {
+                                        savedSessionAvailable = false
+                                        rememberedUser = null
+                                        authErrorMessage = signInAgain
+                                    }
+                                    is SecureSessionUnlockResult.Unavailable -> authErrorMessage = biometricUnavailable
+                                    is SecureSessionUnlockResult.Failed -> authErrorMessage = biometricFailed
                                 }
-                                isAuthenticated = user != null
-                                guestMode = false
-                            }.onFailure { error ->
-                                if (error is CancellationException) throw error
-                                authErrorMessage = userFacingAuthError(error, emailSignInFailed, language)
                             }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            if (error is AuthApiException && error.endsLocalSession) {
+                                clearSuggestedAccountSession(revokeServer = false)
+                            }
+                            authErrorMessage = userFacingAuthError(error, signInAgain, language)
+                        } finally {
+                            emailAuthInProgress = false
+                        }
+                    }
+                },
+                onCancel = if (choosingAccount) {
+                    {
+                        choosingAccount = false
+                        pendingAccountSwitch = null
+                        authErrorMessage = null
+                    }
+                } else null,
+                onEmailLogin = { email, password ->
+                    if (authInProgress()) return@AuthScreen
+                    emailAuthInProgress = true
+                    authErrorMessage = null
+                    scope.launch {
+                        try {
+                            authRepository.loginWithEmail(email, password)
+                            finishSignIn()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            authErrorMessage = userFacingAuthError(error, emailSignInFailed, language)
                         } finally {
                             emailAuthInProgress = false
                         }
                     }
                 },
                 onEmailSignUp = { email, password, name ->
-                    if (emailAuthInProgress) return@AuthScreen
+                    if (authInProgress()) return@AuthScreen
+                    emailAuthInProgress = true
+                    authErrorMessage = null
                     scope.launch {
-                        emailAuthInProgress = true
-                        authErrorMessage = null
                         try {
-                            clearSuggestedAccountSession()
-                            runCatching {
-                                authRepository.signUpWithEmail(email, password, name)
-                                authRepository.currentUser()
-                            }.onSuccess { user ->
-                                currentUser = user
-                                user?.let {
-                                    rememberedUser = it
-                                    authRepository.rememberUser(it)
-                                }
-                                isAuthenticated = user != null
-                                guestMode = false
-                            }.onFailure { error ->
-                                if (error is CancellationException) throw error
-                                authErrorMessage = userFacingAuthError(error, accountCreationFailed, language)
-                            }
+                            authRepository.signUpWithEmail(email, password, name)
+                            finishSignIn()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            authErrorMessage = userFacingAuthError(error, accountCreationFailed, language)
                         } finally {
                             emailAuthInProgress = false
                         }
@@ -495,36 +530,16 @@ private fun SequoApp(
                 googleSignInInProgress = googleSignInInProgress,
                 appleSignInInProgress = appleSignInInProgress,
                 onGoogleLogin = {
-                    if (googleSignInInProgress || appleSignInInProgress || emailAuthInProgress) return@AuthScreen
+                    if (authInProgress()) return@AuthScreen
+                    googleSignInInProgress = true
+                    authErrorMessage = null
                     scope.launch {
-                        googleSignInInProgress = true
-                        authErrorMessage = null
                         try {
-                            clearSuggestedAccountSession()
-                            val result = runCatching {
-                                onGoogleSignIn()
-                            }.getOrElse { error ->
-                                if (error is CancellationException) throw error
-                                GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed)
-                            }
-
-                            when (result) {
+                            when (val result = onGoogleSignIn()) {
                                 is GoogleSignInResult.Success -> {
-                                    runCatching {
-                                        authRepository.loginWithGoogle(result.idToken)
-                                        authRepository.currentUser()
-                                    }.onSuccess {
-                                        authErrorMessage = null
-                                        currentUser = it
-                                        it?.let { user ->
-                                            rememberedUser = user
-                                            authRepository.rememberUser(user)
-                                        }
-                                        isAuthenticated = it != null
-                                        guestMode = false
-                                    }.onFailure { error ->
-                                        if (error is CancellationException) throw error
-                                        authErrorMessage = userFacingAuthError(error, googleSignInFailed, language)
+                                    signInWithDevice(googleSignInFailed) { attempt ->
+                                        authRepository.loginWithGoogle(result.idToken, attempt = attempt)
+                                        true
                                     }
                                 }
                                 GoogleSignInResult.Cancelled -> Unit
@@ -532,80 +547,71 @@ private fun SequoApp(
                                     authErrorMessage = appText(result.reason.stringResource(), language)
                                 }
                             }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            authErrorMessage = userFacingAuthError(error, googleSignInFailed, language)
                         } finally {
                             googleSignInInProgress = false
                         }
                     }
                 },
                 onAppleLogin = {
-                    if (appleSignInInProgress || googleSignInInProgress || emailAuthInProgress) return@AuthScreen
+                    if (authInProgress()) return@AuthScreen
+                    appleSignInInProgress = true
+                    authErrorMessage = null
+                    val fallback = appText(Res.string.auth_error_social_unavailable, language)
                     scope.launch {
-                        appleSignInInProgress = true
-                        authErrorMessage = null
                         try {
-                            clearSuggestedAccountSession()
-                            val challenge = authRepository.appleSignInChallenge()
-                            when (val result = onAppleSignIn(challenge.nonce)) {
-                                is AppleSignInResult.Success -> {
-                                    authRepository.loginWithApple(result.idToken, challenge.challengeId)
-                                    val user = authRepository.currentUser()
-                                    currentUser = user
-                                    user?.let {
-                                        rememberedUser = it
-                                        authRepository.rememberUser(it)
+                            signInWithDevice(fallback) { attempt ->
+                                val challenge = authRepository.appleSignInChallenge(attempt = attempt)
+                                when (val result = onAppleSignIn(challenge.nonce)) {
+                                    is AppleSignInResult.Success -> {
+                                        authRepository.loginWithApple(result.idToken, challenge.challengeId, attempt = attempt)
+                                        true
                                     }
-                                    isAuthenticated = user != null
-                                    guestMode = false
+                                    AppleSignInResult.Cancelled -> false
+                                    AppleSignInResult.Unavailable -> {
+                                        authErrorMessage = appleNotReady
+                                        false
+                                    }
+                                    AppleSignInResult.Failed -> {
+                                        authErrorMessage = appText(Res.string.auth_error_social_failed, language)
+                                        false
+                                    }
                                 }
-                                AppleSignInResult.Cancelled -> Unit
-                                AppleSignInResult.Unavailable -> authErrorMessage = appleNotReady
-                                AppleSignInResult.Failed -> authErrorMessage = appText(Res.string.auth_error_social_failed, language)
                             }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
                         } catch (error: Exception) {
-                            if (error is CancellationException) throw error
-                            authErrorMessage = userFacingAuthError(error, appText(Res.string.auth_error_social_unavailable, language), language)
+                            authErrorMessage = userFacingAuthError(error, fallback, language)
                         } finally {
                             appleSignInInProgress = false
                         }
                     }
                 },
-                onFacebookLogin = {
-                    scope.launch {
-                        clearSuggestedAccountSession()
-                        authErrorMessage = facebookNotReady
-                    }
-                },
-                onWhatsAppLogin = {
-                    scope.launch {
-                        clearSuggestedAccountSession()
-                        authErrorMessage = whatsappNotReady
-                    }
-                },
-                onPasskeyLogin = {
-                    scope.launch {
-                        clearSuggestedAccountSession()
-                        authErrorMessage = passkeyNotReady
-                    }
-                },
-                onSequoLogin = {
-                    scope.launch {
-                        clearSuggestedAccountSession()
-                        authErrorMessage = sequoLoginNotReady
-                    }
-                },
+                onFacebookLogin = { authErrorMessage = facebookNotReady },
+                onWhatsAppLogin = { authErrorMessage = whatsappNotReady },
+                onPasskeyLogin = { authErrorMessage = passkeyNotReady },
+                onSequoLogin = { authErrorMessage = sequoLoginNotReady },
                 onSkipAuth = {
-                    if (emailAuthInProgress || googleSignInInProgress || appleSignInInProgress) return@AuthScreen
+                    if (authInProgress()) return@AuthScreen
                     scope.launch {
                         clearSuggestedAccountSession()
-                        currentUser = null
-                        isAuthenticated = false
                         guestMode = true
-                        authErrorMessage = null
                     }
                 },
                 onPrivacyTermsClick = { legalScreenTab = LegalInitialTab.Privacy },
             )
-            if (deletionReceiptVisible) {
+            val switchRequest = pendingAccountSwitch
+            if (switchRequest != null) {
+                val localAccount = currentUser ?: rememberedUser.takeIf { savedSessionAvailable }
+                AccountSwitchConfirmationDialog(
+                    currentAccountLabel = localAccount?.backendDisplayName?.takeIf { it.isNotBlank() } ?: localAccount?.name,
+                    onConfirm = { confirmAccountSwitch(switchRequest) },
+                    onDismiss = { pendingAccountSwitch = null },
+                )
+            } else if (deletionReceiptVisible) {
                 AlertDialog(
                     onDismissRequest = { deletionReceiptVisible = false },
                     title = { Text(appText(Res.string.settings_delete_received)) },
@@ -636,6 +642,7 @@ private fun SequoApp(
         key(currentUser?.id, guestMode) {
         SequoShell(
             currentUser = currentUser,
+            initialDestination = if (returnToSettings) SequoSection.Settings else SequoSection.Home,
             cartAccessToken = { authRepository.getSavedSession()?.accessToken },
             loadSavedAddresses = authRepository::savedAddresses,
             isGuest = guestMode,
@@ -650,6 +657,11 @@ private fun SequoApp(
                 guestMode = false
                 isAuthenticated = false
                 currentUser = null
+            },
+            onSwitchAccount = {
+                choosingAccount = true
+                returnToSettings = true
+                authErrorMessage = null
             },
             onLogout = { closeSignedInSession() },
             onRequestAccountDeletion = {
@@ -669,6 +681,11 @@ private fun SequoApp(
         }
     }
 }
+
+private class AccountSwitchRequest(
+    val fallback: String,
+    val authenticate: suspend (AuthSignInAttempt) -> Boolean,
+)
 
 private fun userFacingAuthError(error: Throwable, fallback: String, language: AppLanguage): String =
     when (error) {

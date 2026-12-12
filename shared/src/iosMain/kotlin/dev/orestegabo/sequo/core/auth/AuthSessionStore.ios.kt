@@ -18,13 +18,27 @@ private class IosAuthSessionStore(
     private val keychain: IosAuthKeychainStore = IosAuthKeychainStore(),
 ) : AuthSessionStore {
     private val mutation = Mutex()
-    override suspend fun save(session: AuthSession) = mutation.withLock {
+    override suspend fun save(session: AuthSession) = store(session, clearRememberedUser = false)
+
+    override suspend fun saveSignIn(session: AuthSession) = store(session, clearRememberedUser = true)
+
+    private suspend fun store(session: AuthSession, clearRememberedUser: Boolean) = mutation.withLock {
+        if (clearRememberedUser) userDefaults.removeObjectForKey(RememberedUserKey)
         keychain.save(AuthSessionKey, json.encodeToString(session))
+        session.registeredDeviceId?.let { userDefaults.setObject(it, forKey = RegisteredDeviceKey) }
         userDefaults.removeObjectForKey(AuthSessionKey)
     }
 
     override suspend fun get(): AuthSession? = mutation.withLock {
-        keychain.get(AuthSessionKey)?.let { return@withLock json.decodeFromString<AuthSession>(it) }
+        keychain.get(AuthSessionKey)?.let { encoded ->
+            val session = json.decodeFromString<AuthSession>(encoded)
+            session.registeredDeviceId?.let { deviceId ->
+                if (userDefaults.stringForKey(RegisteredDeviceKey) != deviceId) {
+                    userDefaults.setObject(deviceId, forKey = RegisteredDeviceKey)
+                }
+            }
+            return@withLock session
+        }
         val legacy = userDefaults.stringForKey(AuthSessionKey) ?: return@withLock null
         val supported = runCatching { json.decodeFromString<AuthSession>(legacy) }.getOrNull() ?: return@withLock null
         val encoded = json.encodeToString(supported)
@@ -46,6 +60,8 @@ private class IosAuthSessionStore(
             runCatching { json.decodeFromString<CurrentUser>(encodedUser) }.getOrNull()
         }
 
+    override suspend fun getRegisteredDeviceId(): String? = userDefaults.stringForKey(RegisteredDeviceKey)
+
     override suspend fun clear() = mutation.withLock {
         keychain.clear(AuthSessionKey)
         userDefaults.removeObjectForKey(AuthSessionKey)
@@ -55,5 +71,6 @@ private class IosAuthSessionStore(
     private companion object {
         const val AuthSessionKey = "auth_session"
         const val RememberedUserKey = "remembered_user"
+        const val RegisteredDeviceKey = "registered_device_id"
     }
 }

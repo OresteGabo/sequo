@@ -24,15 +24,32 @@ class AuthApiClient(
     private val deviceIdProvider: () -> String,
     private val environment: String = NetworkConfig.Environment,
 ) {
-    suspend fun testAccountsAvailable(): Boolean = httpClient.get("${baseUrl.trimEnd('/')}/api/auth/test-accounts").body<TestCapability>().enabled
-    suspend fun loginWithTestAccount(username:String,password:String): AuthSession = httpClient.post("${baseUrl.trimEnd('/')}/api/auth/test-accounts/session") {
-        setBody(TestLoginRequest(username,password,"CUSTOMER",TestLoginDevice(deviceIdProvider(),"SEQUO_APP")))
-    }.body()
+    internal val initialDeviceId: String get() = deviceIdProvider()
 
-    suspend fun loginWithDemo(accessCode: String): AuthSession {
+    suspend fun testAccountsAvailable(): Boolean = httpClient.get("${baseUrl.trimEnd('/')}/api/auth/test-accounts").body<TestCapability>().enabled
+    suspend fun loginWithTestAccount(
+        username: String,
+        password: String,
+        deviceId: String = initialDeviceId,
+        previousRefreshToken: String? = null,
+    ): AuthSession {
+        val response = try {
+            httpClient.post("${baseUrl.trimEnd('/')}/api/auth/test-accounts/session") {
+                setBody(TestLoginRequest(username, password, "CUSTOMER", DeviceRequest(deviceId, AppSource.SequoApp, previousRefreshToken)))
+            }
+        } catch (error: SequoApiException) {
+            throw deviceSessionConflict(error.statusCode, error.responseBody) ?: error
+        }
+        if (response.status.value == 409) {
+            deviceSessionConflict(response.status.value, response.bodyAsText())?.let { throw it }
+        }
+        return response.body()
+    }
+
+    suspend fun loginWithDemo(accessCode: String, deviceId: String = initialDeviceId): AuthSession {
         check(environment == "DEMO") { "Demo sign-in is unavailable in this build." }
         return httpClient.post("${baseUrl.trimEnd('/')}/api/auth/demo/session") {
-            setBody(DemoSessionRequest(accessCode.trim(), deviceIdProvider()))
+            setBody(DemoSessionRequest(accessCode.trim(), deviceId))
         }.body()
     }
 
@@ -44,33 +61,44 @@ class AuthApiClient(
         return if (access.enabled && access.mode == "LOCAL_FIXTURE") access.accounts else emptyList()
     }
 
-    suspend fun loginWithLocalFixture(accountKey: String): AuthSession {
+    suspend fun loginWithLocalFixture(accountKey: String, deviceId: String = initialDeviceId): AuthSession {
         check(allowsLocalFixtureAccess(environment, baseUrl)) { "Local practice access is unavailable." }
         check(localFixtureAccounts().any { it.key == accountKey }) { "Practice account is unavailable." }
         return httpClient.post("${baseUrl.trimEnd('/')}/api/auth/development-session") {
             headers.append(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-            setBody(LocalFixtureSessionRequest(appSource = "SEQUO_APP", accountKey = accountKey, deviceId = deviceIdProvider()))
+            setBody(LocalFixtureSessionRequest(appSource = "SEQUO_APP", accountKey = accountKey, deviceId = deviceId))
         }.body()
     }
 
-    suspend fun loginWithGoogle(idToken: String): AuthApiResponse {
-        return loginWithSocialToken(SocialLoginProvider.Google, idToken)
-    }
+    suspend fun loginWithGoogle(
+        idToken: String,
+        deviceId: String = initialDeviceId,
+        previousRefreshToken: String? = null,
+    ): AuthApiResponse = loginWithSocialToken(SocialLoginProvider.Google, idToken, deviceId, previousRefreshToken)
 
-    suspend fun loginWithFacebook(accessToken: String): AuthApiResponse {
-        return loginWithSocialToken(SocialLoginProvider.Facebook, accessToken)
-    }
+    suspend fun loginWithFacebook(accessToken: String, deviceId: String = initialDeviceId): AuthApiResponse =
+        loginWithSocialToken(SocialLoginProvider.Facebook, accessToken, deviceId)
 
-    suspend fun appleSignInChallenge(): AppleSignInChallenge =
+    suspend fun appleSignInChallenge(deviceId: String = initialDeviceId): AppleSignInChallenge =
         httpClient.post("${baseUrl.trimEnd('/')}/api/auth/apple/challenge") {
             headers.append(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-            setBody(DeviceRequest(deviceIdProvider(), AppSource.SequoApp))
+            setBody(DeviceRequest(deviceId, AppSource.SequoApp))
         }.body()
 
-    suspend fun loginWithApple(idToken: String, challengeId: String): AuthApiResponse =
-        loginWithSocialToken(SocialLoginProvider.Apple, idToken, challengeId)
+    suspend fun loginWithApple(
+        idToken: String,
+        challengeId: String,
+        deviceId: String = initialDeviceId,
+        previousRefreshToken: String? = null,
+    ): AuthApiResponse = loginWithSocialToken(SocialLoginProvider.Apple, idToken, deviceId, previousRefreshToken, challengeId)
 
-    private suspend fun loginWithSocialToken(provider: SocialLoginProvider, token: String, challengeId: String? = null): AuthApiResponse {
+    private suspend fun loginWithSocialToken(
+        provider: SocialLoginProvider,
+        token: String,
+        deviceId: String,
+        previousRefreshToken: String? = null,
+        challengeId: String? = null,
+    ): AuthApiResponse {
         val response = try {
             httpClient.post("${baseUrl.trimEnd('/')}/api/auth/social/${provider.wireName}") {
                 headers.append(HttpHeaders.ContentType, ContentType.Application.Json.toString())
@@ -79,14 +107,15 @@ class AuthApiClient(
                         token = token,
                         challengeId = challengeId,
                         device = DeviceRequest(
-                            deviceId = deviceIdProvider(),
+                            deviceId = deviceId,
                             appSource = AppSource.SequoApp,
+                            previousRefreshToken = previousRefreshToken,
                         ),
                     ),
                 )
             }
         } catch (error: SequoApiException) {
-            throw AuthApiException(
+            throw deviceSessionConflict(error.statusCode, error.responseBody) ?: AuthApiException(
                 statusCode = error.statusCode,
                 userMessage = socialLoginFailureMessage(provider, error.statusCode, error.responseBody),
                 cause = error,
@@ -146,11 +175,11 @@ class AuthApiClient(
         }
     }
 
-    suspend fun refreshSession(refreshToken: String): AuthSession {
+    suspend fun refreshSession(refreshToken: String, deviceId: String = initialDeviceId): AuthSession {
         return try {
             httpClient.post("${baseUrl.trimEnd('/')}/api/auth/refresh") {
                 headers.append(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-                setBody(RefreshRequest(refreshToken = refreshToken, deviceId = deviceIdProvider()))
+                setBody(RefreshRequest(refreshToken = refreshToken, deviceId = deviceId))
             }.body()
         } catch (error: SequoApiException) {
             throw AuthApiException(
@@ -179,9 +208,10 @@ class AuthApiClient(
     private suspend fun HttpResponse.toAuthApiResponse(provider: SocialLoginProvider = SocialLoginProvider.Google): AuthApiResponse {
         val statusCode = status.value
         if (statusCode !in 200..299) {
-            throw AuthApiException(
+            val body = bodyAsText()
+            throw deviceSessionConflict(statusCode, body) ?: AuthApiException(
                 statusCode = statusCode,
-                userMessage = socialLoginFailureMessage(provider, statusCode, bodyAsText()),
+                userMessage = socialLoginFailureMessage(provider, statusCode, body),
             )
         }
 
@@ -190,6 +220,13 @@ class AuthApiClient(
             session = body(),
         )
     }
+}
+
+private fun deviceSessionConflict(status: Int, body: String?): AuthApiException? {
+    if (status != 409 || body == null) return null
+    val error = runCatching { defaultNetworkJson.decodeFromString<AuthErrorResponse>(body) }.getOrNull()
+    if (error?.code != "device_session_conflict") return null
+    return AuthApiException(status, AuthUserMessage.AuthenticationUnavailable, isDeviceSessionConflict = true)
 }
 
 private fun emailAuthFailureMessage(statusCode: Int, @Suppress("UNUSED_PARAMETER") responseBody: String?): AuthUserMessage {
@@ -285,6 +322,7 @@ class AuthApiException(
     val statusCode: Int,
     val userMessage: AuthUserMessage,
     override val cause: Throwable? = null,
+    val isDeviceSessionConflict: Boolean = false,
 ) : Exception(userMessage.name, cause)
 
 enum class AuthUserMessage {
@@ -310,6 +348,7 @@ data class AuthSession(
     val accessToken: String,
     val refreshToken: String,
     val expiresIn: Long,
+    internal val registeredDeviceId: String? = null,
 )
 
 @Serializable
@@ -323,6 +362,7 @@ private data class SocialLoginRequest(
 private data class DeviceRequest(
     val deviceId: String,
     val appSource: AppSource,
+    val previousRefreshToken: String? = null,
 )
 
 @Serializable
@@ -416,5 +456,4 @@ internal fun allowsLocalFixtureAccess(environment: String, baseUrl: String): Boo
 private data class DemoSessionRequest(val accessCode: String, val deviceId: String)
 
 @Serializable private data class TestCapability(val enabled:Boolean=false)
-@Serializable private data class TestLoginRequest(val username:String,val password:String,val appFamily:String,val device:TestLoginDevice)
-@Serializable private data class TestLoginDevice(val deviceId:String,val appSource:String)
+@Serializable private data class TestLoginRequest(val username:String,val password:String,val appFamily:String,val device:DeviceRequest)

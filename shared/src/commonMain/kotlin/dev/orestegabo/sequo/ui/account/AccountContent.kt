@@ -45,6 +45,7 @@ internal fun AccountContent(
     onThemePreferenceChange: (AppThemePreference) -> Unit,
     onOpenLegal: (LegalInitialTab) -> Unit,
     onSignInRequested: () -> Unit,
+    onSwitchAccount: () -> Unit,
     onLogout: () -> Unit,
     onRequestAccountDeletion: suspend () -> Unit,
     accountAccessToken: suspend () -> String?,
@@ -97,6 +98,10 @@ internal fun AccountContent(
     }
     if (!isGuest) {
         SettingsGroup {
+            if (currentUser != null) {
+                SettingsRow(Icons.Filled.SwitchAccount, appText(Res.string.account_switch), onClick = onSwitchAccount)
+                SettingsDivider()
+            }
             SettingsRow(Icons.AutoMirrored.Filled.Logout, appText(Res.string.account_sign_out),
                 destructive = true, onClick = onLogout)
         }

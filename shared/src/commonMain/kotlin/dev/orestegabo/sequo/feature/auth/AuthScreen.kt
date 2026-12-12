@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -53,6 +54,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -77,6 +79,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -108,6 +111,7 @@ fun AuthScreen(
     onTestAccountLogin: suspend (String,String) -> Unit = { _,_ -> },
     onLocalFixtureLogin: (LocalFixtureAccount) -> Unit = {},
     rememberedUser: CurrentUser? = null,
+    hasSavedSession: Boolean = rememberedUser != null,
     onContinueRememberedUser: () -> Unit = {},
     onEmailLogin: (email: String, password: String) -> Unit,
     onEmailSignUp: (email: String, password: String, name: String) -> Unit,
@@ -121,9 +125,12 @@ fun AuthScreen(
     onSequoLogin: () -> Unit = {},
     onSkipAuth: () -> Unit,
     onPrivacyTermsClick: () -> Unit,
+    onCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val authBusy = emailAuthInProgress || googleSignInInProgress || appleSignInInProgress
+    PlatformBackHandler(enabled = onCancel != null) { if (!authBusy) onCancel?.invoke() }
 
     Box(
         modifier = modifier
@@ -148,11 +155,12 @@ fun AuthScreen(
             testAccountsAvailable = testAccountsAvailable,
             onTestAccountLogin = onTestAccountLogin,
             onLocalFixtureLogin = onLocalFixtureLogin,
-            localFixtureBusy = emailAuthInProgress || googleSignInInProgress || appleSignInInProgress,
+            localFixtureBusy = authBusy,
             onAppleLogin = onAppleLogin,
             googleSignInInProgress = googleSignInInProgress,
             appleSignInInProgress = appleSignInInProgress,
             rememberedUser = rememberedUser,
+            hasSavedSession = hasSavedSession,
             onContinueRememberedUser = onContinueRememberedUser,
             onGoogleLogin = onGoogleLogin,
             onFacebookLogin = onFacebookLogin,
@@ -161,6 +169,7 @@ fun AuthScreen(
             onSequoLogin = onSequoLogin,
             onSkipAuth = onSkipAuth,
             onPrivacyTermsClick = onPrivacyTermsClick,
+            onCancel = onCancel,
         )
     }
 }
@@ -179,6 +188,7 @@ private fun SocialAuthPage(
     googleSignInInProgress: Boolean,
     appleSignInInProgress: Boolean,
     rememberedUser: CurrentUser?,
+    hasSavedSession: Boolean,
     onContinueRememberedUser: () -> Unit,
     onGoogleLogin: () -> Unit,
     onFacebookLogin: () -> Unit,
@@ -187,6 +197,7 @@ private fun SocialAuthPage(
     onSequoLogin: () -> Unit,
     onSkipAuth: () -> Unit,
     onPrivacyTermsClick: () -> Unit,
+    onCancel: (() -> Unit)?,
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
@@ -197,7 +208,7 @@ private fun SocialAuthPage(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = SequoDesign.ScreenGutter)
             .padding(top = 22.dp, bottom = 22.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = if (onCancel == null) Arrangement.SpaceBetween else Arrangement.spacedBy(24.dp),
     ) {
         BrandMark(
             language = language,
@@ -205,13 +216,34 @@ private fun SocialAuthPage(
         )
 
         Column(verticalArrangement = Arrangement.Bottom) {
-            OnboardingPager()
+            if (onCancel == null) {
+                OnboardingPager()
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = onCancel, enabled = !localFixtureBusy) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(appText(Res.string.common_cancel))
+                    }
+                    Text(
+                        text = appText(Res.string.account_switch),
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = appText(Res.string.auth_switch_account_detail),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             Spacer(modifier = Modifier.size(24.dp))
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                rememberedUser?.let { user ->
+                if (hasSavedSession) {
                     RememberedAccountButton(
-                        user = user,
-                        enabled = !googleSignInInProgress && !appleSignInInProgress,
+                        user = rememberedUser,
+                        friendlyLabelOnly = onCancel != null,
+                        enabled = !localFixtureBusy,
                         onClick = onContinueRememberedUser,
                     )
                 }
@@ -252,7 +284,7 @@ private fun SocialAuthPage(
                 }
 
                 TestAccountLoginEntry(testAccountsAvailable,onTestAccountLogin,language==AppLanguage.French,Modifier.fillMaxWidth())
-                GuestBrowseLink(onClick = onSkipAuth)
+                if (onCancel == null) GuestBrowseLink(onClick = onSkipAuth)
 
                 TermsLine(onPrivacyTermsClick = onPrivacyTermsClick)
             }
@@ -1064,18 +1096,23 @@ private fun ProviderIconRow(
 
 @Composable
 private fun RememberedAccountButton(
-    user: CurrentUser,
+    user: CurrentUser?,
+    friendlyLabelOnly: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val provider = user.provider.lowercase()
-    val accountLabel = user.email?.takeIf { it.isNotBlank() } ?: user.displayName
+    val provider = user?.provider?.lowercase()
+    val accountLabel = if (friendlyLabelOnly) {
+        safeAccountSwitchLabel(user?.backendDisplayName) ?: safeAccountSwitchLabel(user?.name)
+    } else {
+        user?.email?.takeIf { it.isNotBlank() } ?: user?.displayName
+    }
 
     Button(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp),
+            .heightIn(min = 52.dp),
         enabled = enabled,
         onClick = onClick,
         shape = SequoShapes.Small,
@@ -1112,10 +1149,11 @@ private fun RememberedAccountButton(
         }
         Spacer(modifier = Modifier.width(10.dp))
         Text(
-            text = appText(Res.string.auth_continue_as).replace("%1\$s", accountLabel),
+            text = if (accountLabel == null) appText(Res.string.auth_continue_saved_account)
+            else appText(Res.string.auth_continue_as).replace("%1\$s", accountLabel),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }

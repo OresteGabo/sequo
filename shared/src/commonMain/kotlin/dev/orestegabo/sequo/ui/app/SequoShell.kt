@@ -88,10 +88,12 @@ internal fun SequoShell(
     onHomeEntered: () -> Unit,
     openNotificationsRequest: Int,
     onSignInRequested: () -> Unit,
+    onSwitchAccount: () -> Unit,
     onLogout: () -> Unit,
     onRequestAccountDeletion: suspend () -> Unit,
+    initialDestination: SequoSection = SequoSection.Home,
 ) {
-    var currentDestination by remember { mutableStateOf(SequoSection.Home) }
+    var currentDestination by remember { mutableStateOf(initialDestination) }
     var notificationBackDestination by remember { mutableStateOf<SequoSection?>(null) }
     val cartClient = remember { CartApiClient() }
     DisposableEffect(cartClient) { onDispose(cartClient::close) }
@@ -719,6 +721,7 @@ internal fun SequoShell(
                     onNotificationUnreadCountChanged = { notificationUnreadCount = it },
                     onOpenLegal = onOpenLegal,
                     onSignInRequested = onSignInRequested,
+                    onSwitchAccount = onSwitchAccount,
                     onLogout = onLogout,
                     onRequestAccountDeletion = onRequestAccountDeletion,
                     modifier = Modifier.fillMaxSize(),
@@ -782,6 +785,7 @@ internal fun SequoContentStage(
     onNotificationUnreadCountChanged: (Int) -> Unit,
     onOpenLegal: (LegalInitialTab) -> Unit,
     onSignInRequested: () -> Unit,
+    onSwitchAccount: () -> Unit,
     onLogout: () -> Unit,
     onRequestAccountDeletion: suspend () -> Unit,
     modifier: Modifier = Modifier,
@@ -968,6 +972,7 @@ internal fun SequoContentStage(
                         claimReferral = claimReferral,
                         isGuest = isGuest,
                         onSignInRequested = onSignInRequested,
+                        onSwitchAccount = onSwitchAccount,
                         onLogout = onLogout,
                         onRequestAccountDeletion = onRequestAccountDeletion,
                     )

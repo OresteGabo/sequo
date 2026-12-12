@@ -3,6 +3,11 @@
     <string name="auth_sign_in_with">Connectez-vous avec</string>
     <string name="auth_continue_guest">Continuer en invite</string>
     <string name="auth_continue_as">Continuer avec %1$s</string>
+    <string name="auth_continue_saved_account">Continuer avec le compte enregistré</string>
+    <string name="auth_switch_account_detail">Choisissez le compte à utiliser sur cet appareil.</string>
+    <string name="auth_switch_account_confirm_title">Changer de compte ?</string>
+    <string name="auth_switch_account_confirm_detail">Ce compte sera déconnecté de cet appareil.</string>
+    <string name="auth_switch_account_confirm_named">Le compte %1$s sera déconnecté de cet appareil.</string>
     <string name="auth_terms_prefix">Vous acceptez</string>
     <string name="auth_privacy_terms">Confidentialite &amp; conditions</string>
     <string name="auth_more_options">Autres options</string>
@@ -307,6 +312,7 @@
     <string name="account_provider_passkey">Clé d’accès</string>
     <string name="account_unknown">inconnu</string>
     <string name="account_sign_out">Se deconnecter</string>
+    <string name="account_switch">Changer de compte</string>
     <string name="food_required_options_unavailable">Les choix obligatoires sont indisponibles pour cet article.</string>
     <string name="food_optional_options_unavailable">Aucun choix facultatif n’est disponible.</string>
     <string name="food_optional_choice_limit">Facultatif · Maximum {max}</string>
