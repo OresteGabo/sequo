@@ -1,6 +1,6 @@
-# Guardrail Codex Prompt: Kotlin Multiplatform App Audit
+# Guardrail Prompt: Kotlin Multiplatform App Audit
 
-Use this prompt when Guardrail AI is not available yet, or when you want Codex to perform a full security, resilience, architecture, and Compose quality pass on a Kotlin Multiplatform app.
+Use this prompt when Guardrail AI is not available yet, or when you want an assistant to perform a full security, resilience, architecture, and Compose quality pass on a Kotlin Multiplatform app.
 
 ## Copy-paste prompt
 
@@ -65,7 +65,7 @@ Find and fix hardcoded:
 - API keys, OAuth client secrets, JWT secrets, bearer tokens, refresh tokens, database URLs/passwords, private keys, webhook secrets, signing keys, cloud credentials, test production credentials.
 - Suspicious names: `secret`, `token`, `apiKey`, `password`, `jwt`, `bearer`, `privateKey`, `clientSecret`, `sk_live`, `AKIA`, `BEGIN PRIVATE KEY`.
 
-Do not print the values. Replace with injected configuration. If a real credential was committed, say it must be rotated outside Codex.
+Do not print the values. Replace with injected configuration. If a real credential was committed, say it must be rotated by the credential owner.
 
 ### 3. JWT/token lifecycle
 
