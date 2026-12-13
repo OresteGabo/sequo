@@ -4,6 +4,9 @@
     <string name="auth_continue_guest">Continue as a guest</string>
     <string name="auth_continue_as">Continue as %1$s</string>
     <string name="auth_continue_saved_account">Continue with saved account</string>
+    <string name="auth_choose_account">Choose an account</string>
+    <string name="auth_use_another_google_account">Use another Google account</string>
+    <string name="auth_sign_in_to_another_account">Sign in to another account</string>
     <string name="auth_switch_account_detail">Choose the account you want to use on this device.</string>
     <string name="auth_switch_account_confirm_title">Switch account?</string>
     <string name="auth_switch_account_confirm_detail">Switching signs you out of this account on this device.</string>

@@ -53,6 +53,7 @@ import dev.orestegabo.sequo.feature.auth.AdminLoginApprovalDialog
 import dev.orestegabo.sequo.feature.auth.AuthScreen
 import dev.orestegabo.sequo.feature.auth.ForegroundAdminApprovalState
 import dev.orestegabo.sequo.feature.auth.OwnerAppleLinkDialog
+import dev.orestegabo.sequo.feature.auth.SavedAccountBeforeGoogleDialog
 import dev.orestegabo.sequo.feature.legal.LegalInitialTab
 import dev.orestegabo.sequo.feature.legal.LegalScreen
 import dev.orestegabo.sequo.feature.settings.*
@@ -168,6 +169,7 @@ private fun SequoApp(
     var choosingAccount by remember { mutableStateOf(false) }
     var returnToSettings by remember { mutableStateOf(false) }
     var savedSessionAvailable by remember { mutableStateOf(false) }
+    var showSavedAccountChoice by remember { mutableStateOf(false) }
     var pendingAccountSwitch by remember { mutableStateOf<AccountSwitchRequest?>(null) }
     var currentUser by remember { mutableStateOf<CurrentUser?>(null) }
     var rememberedUser by remember { mutableStateOf<CurrentUser?>(null) }
@@ -227,6 +229,7 @@ private fun SequoApp(
         choosingAccount = false
         returnToSettings = false
         savedSessionAvailable = false
+        showSavedAccountChoice = false
         pendingAccountSwitch = null
         authErrorMessage = null
         closeOwnerAppleLink()
@@ -273,6 +276,7 @@ private fun SequoApp(
         guestMode = false
         choosingAccount = false
         savedSessionAvailable = true
+        showSavedAccountChoice = false
         authErrorMessage = null
         closeOwnerAppleLink()
     }
@@ -332,6 +336,77 @@ private fun SequoApp(
     }
 
     fun authInProgress(): Boolean = emailAuthInProgress || googleSignInInProgress || appleSignInInProgress
+
+    fun continueSavedAccount() {
+        if (authInProgress()) return
+        emailAuthInProgress = true
+        authErrorMessage = null
+        scope.launch {
+            try {
+                val user = authRepository.restoreSavedSession()
+                if (user != null) {
+                    enterAccount(user)
+                } else {
+                    val unlocked = authRepository.unlockCachedSession(
+                        BiometricPromptConfig(
+                            title = biometricPromptTitle,
+                            subtitle = biometricPromptSubtitle,
+                            negativeButtonText = biometricPromptCancel,
+                        ),
+                    )
+                    when (unlocked) {
+                        is SecureSessionUnlockResult.Unlocked ->
+                            enterAccount(authRepository.restoreUnlockedSession(unlocked.refreshToken))
+                        SecureSessionUnlockResult.Cancelled -> Unit
+                        SecureSessionUnlockResult.NoCachedSession -> {
+                            savedSessionAvailable = false
+                            rememberedUser = null
+                            authErrorMessage = signInAgain
+                        }
+                        is SecureSessionUnlockResult.Unavailable -> authErrorMessage = biometricUnavailable
+                        is SecureSessionUnlockResult.Failed -> authErrorMessage = biometricFailed
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (error is AuthApiException && error.endsLocalSession) {
+                    clearSuggestedAccountSession(revokeServer = false)
+                }
+                authErrorMessage = userFacingAuthError(error, signInAgain, language)
+            } finally {
+                emailAuthInProgress = false
+            }
+        }
+    }
+
+    fun openGoogleSignIn() {
+        if (authInProgress()) return
+        googleSignInInProgress = true
+        authErrorMessage = null
+        scope.launch {
+            try {
+                when (val result = onGoogleSignIn()) {
+                    is GoogleSignInResult.Success -> {
+                        signInWithDevice(googleSignInFailed) { attempt ->
+                            authRepository.loginWithGoogle(result.idToken, attempt = attempt)
+                            true
+                        }
+                    }
+                    GoogleSignInResult.Cancelled -> Unit
+                    is GoogleSignInResult.Failure -> {
+                        authErrorMessage = appText(result.reason.stringResource(), language)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                authErrorMessage = userFacingAuthError(error, googleSignInFailed, language)
+            } finally {
+                googleSignInInProgress = false
+            }
+        }
+    }
 
     fun openOwnerAppleLink() {
         if (authInProgress()) return
@@ -561,51 +636,11 @@ private fun SequoApp(
                 },
                 rememberedUser = rememberedUser.takeIf { savedSessionAvailable },
                 hasSavedSession = savedSessionAvailable,
-                onContinueRememberedUser = {
-                    if (authInProgress()) return@AuthScreen
-                    emailAuthInProgress = true
-                    authErrorMessage = null
-                    scope.launch {
-                        try {
-                            val user = authRepository.restoreSavedSession()
-                            if (user != null) {
-                                enterAccount(user)
-                            } else {
-                                val unlocked = authRepository.unlockCachedSession(
-                                    BiometricPromptConfig(
-                                        title = biometricPromptTitle,
-                                        subtitle = biometricPromptSubtitle,
-                                        negativeButtonText = biometricPromptCancel,
-                                    ),
-                                )
-                                when (unlocked) {
-                                    is SecureSessionUnlockResult.Unlocked ->
-                                        enterAccount(authRepository.restoreUnlockedSession(unlocked.refreshToken))
-                                    SecureSessionUnlockResult.Cancelled -> Unit
-                                    SecureSessionUnlockResult.NoCachedSession -> {
-                                        savedSessionAvailable = false
-                                        rememberedUser = null
-                                        authErrorMessage = signInAgain
-                                    }
-                                    is SecureSessionUnlockResult.Unavailable -> authErrorMessage = biometricUnavailable
-                                    is SecureSessionUnlockResult.Failed -> authErrorMessage = biometricFailed
-                                }
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            if (error is AuthApiException && error.endsLocalSession) {
-                                clearSuggestedAccountSession(revokeServer = false)
-                            }
-                            authErrorMessage = userFacingAuthError(error, signInAgain, language)
-                        } finally {
-                            emailAuthInProgress = false
-                        }
-                    }
-                },
+                onContinueRememberedUser = ::continueSavedAccount,
                 onCancel = if (choosingAccount) {
                     {
                         choosingAccount = false
+                        showSavedAccountChoice = false
                         pendingAccountSwitch = null
                         authErrorMessage = null
                         closeOwnerAppleLink()
@@ -648,29 +683,12 @@ private fun SequoApp(
                 googleSignInInProgress = googleSignInInProgress,
                 appleSignInInProgress = appleSignInInProgress,
                 onGoogleLogin = {
-                    if (authInProgress()) return@AuthScreen
-                    googleSignInInProgress = true
-                    authErrorMessage = null
-                    scope.launch {
-                        try {
-                            when (val result = onGoogleSignIn()) {
-                                is GoogleSignInResult.Success -> {
-                                    signInWithDevice(googleSignInFailed) { attempt ->
-                                        authRepository.loginWithGoogle(result.idToken, attempt = attempt)
-                                        true
-                                    }
-                                }
-                                GoogleSignInResult.Cancelled -> Unit
-                                is GoogleSignInResult.Failure -> {
-                                    authErrorMessage = appText(result.reason.stringResource(), language)
-                                }
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            authErrorMessage = userFacingAuthError(error, googleSignInFailed, language)
-                        } finally {
-                            googleSignInInProgress = false
+                    if (!authInProgress()) {
+                        if (savedSessionAvailable) {
+                            authErrorMessage = null
+                            showSavedAccountChoice = true
+                        } else {
+                            openGoogleSignIn()
                         }
                     }
                 },
@@ -690,10 +708,11 @@ private fun SequoApp(
                 onPrivacyTermsClick = { legalScreenTab = LegalInitialTab.Privacy },
             )
             val switchRequest = pendingAccountSwitch
+            val localAccount = currentUser ?: rememberedUser.takeIf { savedSessionAvailable }
+            val localAccountName = localAccount?.backendDisplayName?.takeIf { it.isNotBlank() } ?: localAccount?.name
             if (switchRequest != null) {
-                val localAccount = currentUser ?: rememberedUser.takeIf { savedSessionAvailable }
                 AccountSwitchConfirmationDialog(
-                    currentAccountLabel = localAccount?.backendDisplayName?.takeIf { it.isNotBlank() } ?: localAccount?.name,
+                    currentAccountLabel = localAccountName,
                     onConfirm = { confirmAccountSwitch(switchRequest) },
                     onDismiss = { pendingAccountSwitch = null },
                 )
@@ -703,6 +722,19 @@ private fun SequoApp(
                     error = ownerAppleLinkError,
                     onConfirm = { openAppleSignIn(it) },
                     onDismiss = ::closeOwnerAppleLink,
+                )
+            } else if (showSavedAccountChoice && savedSessionAvailable) {
+                SavedAccountBeforeGoogleDialog(
+                    accountLabel = localAccountName,
+                    onContinue = {
+                        showSavedAccountChoice = false
+                        continueSavedAccount()
+                    },
+                    onUseAnother = {
+                        showSavedAccountChoice = false
+                        openGoogleSignIn()
+                    },
+                    onDismiss = { showSavedAccountChoice = false },
                 )
             } else if (deletionReceiptVisible) {
                 AlertDialog(

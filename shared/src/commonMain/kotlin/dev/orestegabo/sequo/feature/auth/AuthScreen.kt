@@ -252,27 +252,29 @@ private fun SocialAuthPage(
                 }
 
                 if (dev.orestegabo.sequo.core.network.NetworkConfig.Environment != "DEMO") {
-                Text(
-                    text = appText(Res.string.auth_sign_in_with),
-                    color = colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    Text(
+                        text = appText(
+                            if (hasSavedSession) Res.string.auth_sign_in_to_another_account
+                            else Res.string.auth_sign_in_with,
+                        ),
+                        color = colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
 
-                ProviderIconRow(
-                    googleSignInInProgress = googleSignInInProgress,
-                    appleSignInInProgress = appleSignInInProgress,
-                    onGoogleLogin = onGoogleLogin,
-                    onAppleLogin = onAppleLogin,
-                    onLinkApple = onLinkApple,
-                    onFacebookLogin = onFacebookLogin,
-                    onWhatsAppLogin = onWhatsAppLogin,
-                    onPasskeyLogin = onPasskeyLogin,
-                    onSequoLogin = onSequoLogin,
-                )
-
+                    ProviderIconRow(
+                        googleSignInInProgress = googleSignInInProgress,
+                        appleSignInInProgress = appleSignInInProgress,
+                        onGoogleLogin = onGoogleLogin,
+                        onAppleLogin = onAppleLogin,
+                        onLinkApple = onLinkApple,
+                        onFacebookLogin = onFacebookLogin,
+                        onWhatsAppLogin = onWhatsAppLogin,
+                        onPasskeyLogin = onPasskeyLogin,
+                        onSequoLogin = onSequoLogin,
+                    )
                 }
 
                 if (dev.orestegabo.sequo.core.network.NetworkConfig.Environment == "DEMO") {
