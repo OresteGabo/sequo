@@ -37,5 +37,6 @@ fun MainViewController(
         onGoogleSignOut = { onGoogleSignOut() },
         onHomeEntered = onHomeEntered,
         openNotificationsRequest = openNotificationsRequest,
+        ownerAppleLinkAvailable = true,
     )
 }

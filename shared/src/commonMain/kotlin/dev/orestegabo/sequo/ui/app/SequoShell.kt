@@ -34,6 +34,9 @@ import dev.orestegabo.sequo.core.catalog.HomeShoppingCollection
 import dev.orestegabo.sequo.core.catalog.HomeShoppingNeed
 import dev.orestegabo.sequo.core.catalog.WeeklyMarketRanking
 import dev.orestegabo.sequo.core.catalog.homeShoppingCollections
+import dev.orestegabo.sequo.feature.auth.AdminLoginRequestsScreen
+import dev.orestegabo.sequo.feature.auth.ForegroundAdminApprovalState
+import dev.orestegabo.sequo.feature.auth.adminLoginApprovalMessageText
 import dev.orestegabo.sequo.feature.legal.LegalInitialTab
 import dev.orestegabo.sequo.feature.settings.AppLanguage
 import dev.orestegabo.sequo.feature.settings.AppThemePreference
@@ -77,6 +80,7 @@ import sequo.shared.generated.resources.*
 @Composable
 internal fun SequoShell(
     currentUser: CurrentUser?,
+    adminLoginApproval: ForegroundAdminApprovalState?,
     cartAccessToken: suspend () -> String?,
     loadSavedAddresses: suspend () -> List<SavedDeliveryAddress>,
     isGuest: Boolean,
@@ -90,6 +94,7 @@ internal fun SequoShell(
     onSignInRequested: () -> Unit,
     onSwitchAccount: () -> Unit,
     onLogout: () -> Unit,
+    onUpdateDisplayEmail: suspend (String) -> Unit,
     onRequestAccountDeletion: suspend () -> Unit,
     initialDestination: SequoSection = SequoSection.Home,
 ) {
@@ -134,6 +139,23 @@ internal fun SequoShell(
     val tapFeedback = dev.orestegabo.sequo.feature.settings.LocalShoppingPreferences.current.value.tapFeedback
     val catalogLoadError = appText(Res.string.home_catalog_load_error)
     val productOpen = selectedProductListing != null || cartLineToRechoose != null
+    val adminRequests = adminLoginApproval?.state?.collectAsState()?.value
+    var adminLoginRequestsOpen by remember(adminLoginApproval) { mutableStateOf(false) }
+    val adminApprovalSnackbar = remember(adminLoginApproval) { SnackbarHostState() }
+    val adminFeedback = adminRequests?.feedback?.let { adminLoginApprovalMessageText(it) }
+    LaunchedEffect(adminFeedback, adminLoginRequestsOpen) {
+        if (!adminLoginRequestsOpen && !adminFeedback.isNullOrBlank()) {
+            adminApprovalSnackbar.showSnackbar(adminFeedback)
+            adminLoginApproval.clearFeedback()
+        }
+    }
+
+    fun closeAdminLoginRequests() {
+        if (adminRequests?.isSubmitting != true) {
+            adminLoginApproval?.clearFeedback()
+            adminLoginRequestsOpen = false
+        }
+    }
 
     fun closeProductDetails() {
         selectedProductListing = null
@@ -377,7 +399,25 @@ internal fun SequoShell(
         }
     }
     // Child Material dialogs/drawers retain their own native Back handling.
-    PlatformBackHandler(enabled = backAction != CustomerBackAction.None, onBack = ::handleBack)
+    PlatformBackHandler(enabled = adminLoginRequestsOpen || backAction != CustomerBackAction.None) {
+        if (adminLoginRequestsOpen) closeAdminLoginRequests() else handleBack()
+    }
+
+    if (adminLoginRequestsOpen && adminLoginApproval != null && adminRequests != null) {
+        AdminLoginRequestsScreen(
+            requests = adminRequests.requests,
+            isLoading = adminRequests.isLoading,
+            hasError = adminRequests.hasError,
+            onRefresh = adminLoginApproval::refresh,
+            onApprove = { adminLoginApproval.openRequest(it.requestId) },
+            onReject = { adminLoginApproval.reject(it.requestId) },
+            onBack = ::closeAdminLoginRequests,
+            busyRequestId = adminRequests.busyRequestId,
+            feedback = adminRequests.feedback,
+            modifier = Modifier.statusBarsPadding().navigationBarsPadding(),
+        )
+        return
+    }
 
     fun openCatalog(categoryKey: String = "", mode: CatalogBrowseMode = CatalogBrowseMode.All) {
         favoritesVisible = false
@@ -432,6 +472,7 @@ internal fun SequoShell(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(adminApprovalSnackbar) },
             topBar = {
                 SequoTopAppBar(
                     currentDestination = currentDestination,
@@ -723,7 +764,10 @@ internal fun SequoShell(
                     onSignInRequested = onSignInRequested,
                     onSwitchAccount = onSwitchAccount,
                     onLogout = onLogout,
+                    onUpdateDisplayEmail = onUpdateDisplayEmail,
                     onRequestAccountDeletion = onRequestAccountDeletion,
+                    pendingAdminLoginRequestCount = adminRequests?.requests?.size,
+                    onAdminLoginRequestsClick = { adminLoginRequestsOpen = true },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -787,7 +831,10 @@ internal fun SequoContentStage(
     onSignInRequested: () -> Unit,
     onSwitchAccount: () -> Unit,
     onLogout: () -> Unit,
+    onUpdateDisplayEmail: suspend (String) -> Unit,
     onRequestAccountDeletion: suspend () -> Unit,
+    pendingAdminLoginRequestCount: Int?,
+    onAdminLoginRequestsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -974,7 +1021,10 @@ internal fun SequoContentStage(
                         onSignInRequested = onSignInRequested,
                         onSwitchAccount = onSwitchAccount,
                         onLogout = onLogout,
+                        onUpdateDisplayEmail = onUpdateDisplayEmail,
                         onRequestAccountDeletion = onRequestAccountDeletion,
+                        pendingAdminLoginRequestCount = pendingAdminLoginRequestCount,
+                        onAdminLoginRequestsClick = onAdminLoginRequestsClick,
                     )
                 }
             }

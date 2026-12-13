@@ -12,6 +12,7 @@ import dev.orestegabo.sequo.core.catalog.rememberProductFavorites
 import dev.orestegabo.sequo.ui.catalog.LocalProductFavorites
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,7 +23,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.orestegabo.sequo.core.account.AccountDataClient
+import dev.orestegabo.sequo.core.auth.AdminLoginApprovalApiClient
 import dev.orestegabo.sequo.core.auth.AppleSignInResult
 import dev.orestegabo.sequo.core.auth.AuthApiClient
 import dev.orestegabo.sequo.core.auth.AuthApiException
@@ -32,17 +36,23 @@ import dev.orestegabo.sequo.core.auth.AuthSignInAttempt
 import dev.orestegabo.sequo.core.auth.BiometricPromptConfig
 import dev.orestegabo.sequo.core.auth.LocalFixtureAccount
 import dev.orestegabo.sequo.core.auth.CurrentUser
+import dev.orestegabo.sequo.core.auth.DisplayEmailUpdateException
+import dev.orestegabo.sequo.core.auth.DisplayEmailUpdateFailure
 import dev.orestegabo.sequo.core.auth.GoogleSignInFailureReason
 import dev.orestegabo.sequo.core.auth.GoogleSignInResult
 import dev.orestegabo.sequo.core.auth.SecureSessionCache
 import dev.orestegabo.sequo.core.auth.SecureSessionUnlockResult
+import dev.orestegabo.sequo.core.auth.canApproveAdminLogin
 import dev.orestegabo.sequo.core.auth.endsLocalSession
 import dev.orestegabo.sequo.core.auth.rememberAuthDeviceId
 import dev.orestegabo.sequo.core.auth.rememberAuthSessionStore
 import dev.orestegabo.sequo.core.auth.rememberBiometricAuthenticator
 import dev.orestegabo.sequo.core.auth.rememberSecureTokenStorage
 import dev.orestegabo.sequo.feature.auth.AccountSwitchConfirmationDialog
+import dev.orestegabo.sequo.feature.auth.AdminLoginApprovalDialog
 import dev.orestegabo.sequo.feature.auth.AuthScreen
+import dev.orestegabo.sequo.feature.auth.ForegroundAdminApprovalState
+import dev.orestegabo.sequo.feature.auth.OwnerAppleLinkDialog
 import dev.orestegabo.sequo.feature.legal.LegalInitialTab
 import dev.orestegabo.sequo.feature.legal.LegalScreen
 import dev.orestegabo.sequo.feature.settings.*
@@ -72,6 +82,7 @@ fun App(
     onGoogleSignOut: suspend () -> Unit = {},
     onHomeEntered: (AppLanguage) -> Unit = {},
     openNotificationsRequest: Int = 0,
+    ownerAppleLinkAvailable: Boolean = false,
 ) {
     val appPreferencesStore = rememberAppPreferencesStore()
     val productFavorites = rememberProductFavorites()
@@ -120,6 +131,7 @@ fun App(
                 onGoogleSignOut = onGoogleSignOut,
                 onHomeEntered = onHomeEntered,
                 openNotificationsRequest = openNotificationsRequest,
+                ownerAppleLinkAvailable = ownerAppleLinkAvailable,
             )
         }
     }
@@ -136,6 +148,7 @@ private fun SequoApp(
     onGoogleSignOut: suspend () -> Unit,
     onHomeEntered: (AppLanguage) -> Unit,
     openNotificationsRequest: Int,
+    ownerAppleLinkAvailable: Boolean,
 ) {
     var showSplash by rememberSaveable { mutableStateOf(shouldShowInAppSplash) }
     var isAuthenticated by rememberSaveable { mutableStateOf(false) }
@@ -148,6 +161,8 @@ private fun SequoApp(
     var sessionRevalidationInProgress by remember { mutableStateOf(false) }
     var googleSignInInProgress by remember { mutableStateOf(false) }
     var appleSignInInProgress by remember { mutableStateOf(false) }
+    var ownerAppleLinkOpen by remember { mutableStateOf(false) }
+    var ownerAppleLinkError by remember { mutableStateOf<String?>(null) }
     var emailAuthInProgress by remember { mutableStateOf(false) }
     var sessionRestoreChecked by remember { mutableStateOf(false) }
     var choosingAccount by remember { mutableStateOf(false) }
@@ -199,6 +214,11 @@ private fun SequoApp(
         onDispose { authRepository.close() }
     }
 
+    fun closeOwnerAppleLink() {
+        ownerAppleLinkOpen = false
+        ownerAppleLinkError = null
+    }
+
     suspend fun clearSuggestedAccountSession(revokeServer: Boolean = true) {
         currentUser = null
         rememberedUser = null
@@ -209,6 +229,7 @@ private fun SequoApp(
         savedSessionAvailable = false
         pendingAccountSwitch = null
         authErrorMessage = null
+        closeOwnerAppleLink()
         if (revokeServer) {
             runCatching { authRepository.logout() }
         } else {
@@ -253,6 +274,7 @@ private fun SequoApp(
         choosingAccount = false
         savedSessionAvailable = true
         authErrorMessage = null
+        closeOwnerAppleLink()
     }
 
     suspend fun finishSignIn() {
@@ -311,6 +333,59 @@ private fun SequoApp(
 
     fun authInProgress(): Boolean = emailAuthInProgress || googleSignInInProgress || appleSignInInProgress
 
+    fun openOwnerAppleLink() {
+        if (authInProgress()) return
+        authErrorMessage = null
+        ownerAppleLinkError = null
+        ownerAppleLinkOpen = true
+    }
+
+    fun openAppleSignIn(linkToken: String? = null) {
+        if (authInProgress()) return
+        appleSignInInProgress = true
+        authErrorMessage = null
+        ownerAppleLinkError = null
+        val fallback = appText(Res.string.auth_error_social_unavailable, language)
+        fun showError(message: String) {
+            if (linkToken != null && ownerAppleLinkOpen) ownerAppleLinkError = message
+            else authErrorMessage = message
+        }
+        scope.launch {
+            try {
+                signInWithDevice(fallback) { attempt ->
+                    val challenge = authRepository.appleSignInChallenge(attempt = attempt)
+                    when (val result = onAppleSignIn(challenge.nonce)) {
+                        is AppleSignInResult.Success -> {
+                            if (linkToken == null) {
+                                authRepository.loginWithApple(result.idToken, challenge.challengeId, attempt = attempt)
+                            } else {
+                                authRepository.linkAppleToOwner(linkToken, result.idToken, challenge.challengeId, attempt)
+                                closeOwnerAppleLink()
+                            }
+                            true
+                        }
+                        AppleSignInResult.Cancelled -> false
+                        AppleSignInResult.Unavailable -> {
+                            showError(appleNotReady)
+                            false
+                        }
+                        AppleSignInResult.Failed -> {
+                            showError(appText(Res.string.auth_error_social_failed, language))
+                            false
+                        }
+                    }
+                }
+                if (pendingAccountSwitch != null) closeOwnerAppleLink()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                showError(userFacingAuthError(error, fallback, language))
+            } finally {
+                appleSignInInProgress = false
+            }
+        }
+    }
+
     LaunchedEffect(authRepository) {
         try {
             rememberedUser = authRepository.getRememberedUser()
@@ -346,10 +421,16 @@ private fun SequoApp(
             sessionRevalidationInProgress = true
             scope.launch {
                 try {
-                    if (authRepository.restoreSavedSession() == null && currentUser === account &&
+                    val restored = authRepository.restoreSavedSession()
+                    if (currentUser === account &&
                         !deletionInProgress && !choosingAccount && !authInProgress()
                     ) {
-                        closeSignedInSession(sessionRevoked = true)
+                        if (restored == null || restored.id != account.id) {
+                            closeSignedInSession(sessionRevoked = true)
+                        } else {
+                            currentUser = restored
+                            rememberedUser = restored
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -363,6 +444,42 @@ private fun SequoApp(
                     // A temporary connection failure does not invalidate this session.
                 } finally {
                     sessionRevalidationInProgress = false
+                }
+            }
+        }
+    }
+
+    val adminApprovalAccount = currentUser?.takeIf { isAuthenticated && !guestMode && it.canApproveAdminLogin }
+    val adminApproval = remember(adminApprovalAccount?.id, adminApprovalAccount?.email) {
+        adminApprovalAccount?.let { ForegroundAdminApprovalState() }
+    }
+    val adminApprovalClient = remember(adminApproval, authRepository) {
+        adminApprovalAccount?.let { account ->
+            AdminLoginApprovalApiClient(accessTokenProvider = { authRepository.adminApprovalAccessToken(account, it) })
+        }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val canShowAdminApproval = !showSplash && sessionRestoreChecked && !sessionClosing && !deletionInProgress && !choosingAccount
+    DisposableEffect(adminApprovalClient) { onDispose { adminApprovalClient?.close() } }
+    LaunchedEffect(lifecycle, adminApproval, adminApprovalClient, canShowAdminApproval) {
+        if (canShowAdminApproval && adminApproval != null && adminApprovalClient != null) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                adminApproval.pollWhileForeground(adminApprovalClient)
+            }
+        }
+    }
+    if (canShowAdminApproval && adminApproval != null) {
+        val approval by adminApproval.state.collectAsState()
+        approval.prompt?.let { request ->
+            key(adminApproval, approval.promptPresentation) {
+                CompositionLocalProvider(LocalAppLanguage provides language) {
+                    AdminLoginApprovalDialog(
+                        request = request,
+                        submitting = approval.isSubmitting,
+                        failure = approval.failure,
+                        onConfirm = adminApproval::approve,
+                        onDismiss = adminApproval::dismissPrompt,
+                    )
                 }
             }
         }
@@ -491,6 +608,7 @@ private fun SequoApp(
                         choosingAccount = false
                         pendingAccountSwitch = null
                         authErrorMessage = null
+                        closeOwnerAppleLink()
                     }
                 } else null,
                 onEmailLogin = { email, password ->
@@ -556,40 +674,8 @@ private fun SequoApp(
                         }
                     }
                 },
-                onAppleLogin = {
-                    if (authInProgress()) return@AuthScreen
-                    appleSignInInProgress = true
-                    authErrorMessage = null
-                    val fallback = appText(Res.string.auth_error_social_unavailable, language)
-                    scope.launch {
-                        try {
-                            signInWithDevice(fallback) { attempt ->
-                                val challenge = authRepository.appleSignInChallenge(attempt = attempt)
-                                when (val result = onAppleSignIn(challenge.nonce)) {
-                                    is AppleSignInResult.Success -> {
-                                        authRepository.loginWithApple(result.idToken, challenge.challengeId, attempt = attempt)
-                                        true
-                                    }
-                                    AppleSignInResult.Cancelled -> false
-                                    AppleSignInResult.Unavailable -> {
-                                        authErrorMessage = appleNotReady
-                                        false
-                                    }
-                                    AppleSignInResult.Failed -> {
-                                        authErrorMessage = appText(Res.string.auth_error_social_failed, language)
-                                        false
-                                    }
-                                }
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            authErrorMessage = userFacingAuthError(error, fallback, language)
-                        } finally {
-                            appleSignInInProgress = false
-                        }
-                    }
-                },
+                onAppleLogin = { openAppleSignIn() },
+                onLinkApple = if (ownerAppleLinkAvailable) ::openOwnerAppleLink else null,
                 onFacebookLogin = { authErrorMessage = facebookNotReady },
                 onWhatsAppLogin = { authErrorMessage = whatsappNotReady },
                 onPasskeyLogin = { authErrorMessage = passkeyNotReady },
@@ -610,6 +696,13 @@ private fun SequoApp(
                     currentAccountLabel = localAccount?.backendDisplayName?.takeIf { it.isNotBlank() } ?: localAccount?.name,
                     onConfirm = { confirmAccountSwitch(switchRequest) },
                     onDismiss = { pendingAccountSwitch = null },
+                )
+            } else if (ownerAppleLinkOpen) {
+                OwnerAppleLinkDialog(
+                    submitting = appleSignInInProgress,
+                    error = ownerAppleLinkError,
+                    onConfirm = { openAppleSignIn(it) },
+                    onDismiss = ::closeOwnerAppleLink,
                 )
             } else if (deletionReceiptVisible) {
                 AlertDialog(
@@ -642,6 +735,7 @@ private fun SequoApp(
         key(currentUser?.id, guestMode) {
         SequoShell(
             currentUser = currentUser,
+            adminLoginApproval = adminApproval,
             initialDestination = if (returnToSettings) SequoSection.Settings else SequoSection.Home,
             cartAccessToken = { authRepository.getSavedSession()?.accessToken },
             loadSavedAddresses = authRepository::savedAddresses,
@@ -664,6 +758,14 @@ private fun SequoApp(
                 authErrorMessage = null
             },
             onLogout = { closeSignedInSession() },
+            onUpdateDisplayEmail = { email ->
+                val account = currentUser ?: throw DisplayEmailUpdateException(DisplayEmailUpdateFailure.SessionUnavailable)
+                val updated = authRepository.updateDisplayEmail(account, email)
+                if (currentUser?.id == account.id && !sessionClosing && !choosingAccount) {
+                    currentUser = updated
+                    rememberedUser = updated
+                }
+            },
             onRequestAccountDeletion = {
                 check(!deletionInProgress && !sessionClosing)
                 deletionInProgress = true
@@ -717,6 +819,10 @@ private fun AuthUserMessage.stringResource(): StringResource =
         AuthUserMessage.GoogleMissingEmail -> Res.string.auth_error_google_missing_email
         AuthUserMessage.GoogleEmailUnverified -> Res.string.auth_error_google_unverified_email
         AuthUserMessage.GoogleSignInCouldNotVerify -> Res.string.auth_error_google_could_not_verify
+        AuthUserMessage.OwnerAppleLinkExpired -> Res.string.auth_owner_apple_link_expired
+        AuthUserMessage.OwnerAppleLinkDenied -> Res.string.auth_owner_apple_link_denied
+        AuthUserMessage.OwnerAppleLinkEmailMismatch -> Res.string.auth_owner_apple_link_email_mismatch
+        AuthUserMessage.OwnerAppleLinkAlreadyLinked -> Res.string.auth_owner_apple_link_already_linked
         AuthUserMessage.ProfileLoadFailed -> Res.string.auth_error_profile_load_failed
         AuthUserMessage.SessionRestoreFailed -> Res.string.auth_error_session_restore_failed
     }

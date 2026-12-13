@@ -84,6 +84,16 @@ class AuthRepository(
         saveSignIn(session, signIn.deviceId)
     }
 
+    internal suspend fun linkAppleToOwner(
+        linkToken: String,
+        idToken: String,
+        challengeId: String,
+        attempt: AuthSignInAttempt,
+    ): AuthSession = sessionMutation.withLock {
+        val session = authApiClient.linkAppleToOwner(linkToken, idToken, challengeId, attempt.deviceId, proofFor(attempt))
+        saveSignIn(session, attempt.deviceId)
+    }
+
     suspend fun loginWithFacebook(accessToken: String): AuthSession = sessionMutation.withLock {
         if (accessToken.isBlank()) {
             throw FacebookAccessTokenMissingException()
@@ -160,6 +170,45 @@ class AuthRepository(
 
     suspend fun getSavedSession(): AuthSession? =
         sessionStore.get()
+
+    internal suspend fun updateDisplayEmail(account: CurrentUser, email: String): CurrentUser =
+        sessionMutation.withLock {
+            if (!sessionStore.getRememberedUser().matchesAccount(account)) throw displayEmailSessionUnavailable()
+            val session = sessionStore.get() ?: throw displayEmailSessionUnavailable()
+            val updated = try {
+                authApiClient.updateDisplayEmail(session.accessToken, email)
+            } catch (error: DisplayEmailUpdateException) {
+                if (error.reason != DisplayEmailUpdateFailure.SessionUnavailable) throw error
+                val refreshed = try {
+                    refreshAndSave(session.refreshToken, registeredDeviceId(session))
+                } catch (refreshError: AuthApiException) {
+                    if (!refreshError.endsLocalSession) throw refreshError
+                    clearStoredSession()
+                    throw displayEmailSessionUnavailable()
+                }
+                authApiClient.updateDisplayEmail(refreshed.accessToken, email)
+            }
+            if (!updated.matchesAccount(account)) throw displayEmailSessionUnavailable()
+            sessionStore.saveRememberedUser(updated)
+            updated
+        }
+
+    internal suspend fun adminApprovalAccessToken(account: CurrentUser, rejectedToken: String?): String? =
+        sessionMutation.withLock {
+            if (!sessionStore.getRememberedUser().matchesAccount(account)) return@withLock null
+            val session = sessionStore.get() ?: return@withLock null
+            if (session.accessToken != rejectedToken) return@withLock session.accessToken
+
+            try {
+                val refreshed = refreshAndSave(session.refreshToken, registeredDeviceId(session))
+                val user = authApiClient.currentUser(refreshed.accessToken)
+                sessionStore.saveRememberedUser(user)
+                refreshed.accessToken.takeIf { user.matchesAccount(account) }
+            } catch (error: AuthApiException) {
+                if (error.endsLocalSession) clearStoredSession()
+                throw error
+            }
+        }
 
     suspend fun hasCachedRefreshToken(): Boolean =
         secureSessionCache.hasCachedRefreshToken()
@@ -241,6 +290,11 @@ class AuthRepository(
     @OptIn(ExperimentalUuidApi::class)
     private fun freshDeviceId(): String = "sequo-${Uuid.random()}"
 }
+
+private fun CurrentUser?.matchesAccount(account: CurrentUser): Boolean =
+    this != null && id == account.id && email.equals(account.email, ignoreCase = true)
+
+private fun displayEmailSessionUnavailable() = DisplayEmailUpdateException(DisplayEmailUpdateFailure.SessionUnavailable)
 
 internal val AuthApiException.endsLocalSession: Boolean
     get() = statusCode == 401 || statusCode == 403

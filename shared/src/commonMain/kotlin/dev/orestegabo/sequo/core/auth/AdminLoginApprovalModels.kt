@@ -2,14 +2,19 @@ package dev.orestegabo.sequo.core.auth
 
 import kotlinx.serialization.Serializable
 
+private val AdminApproverRoles = setOf("SUPER_ADMIN", "STAFF_MANAGER", "ADMIN")
+
+internal val CurrentUser.canApproveAdminLogin: Boolean
+    get() = active && status == "ACTIVE" && !email.isNullOrBlank() && roles.any { it in AdminApproverRoles }
+
 @Serializable
 data class AdminLoginRequestSummary(
     val requestId: String,
-    val code: String,
     val deviceLabel: String? = null,
     val browserInfo: String? = null,
     val requestedAt: String,
     val expiresAt: String,
+    val keypadKeys: String? = null,
 )
 
 @Serializable
@@ -34,6 +39,9 @@ enum class AdminLoginApprovalMessage {
     RequestApproved,
     RequestRejected,
     RequestExpired,
+    RequestResolved,
+    IncorrectCode,
+    TooManyAttempts,
     NoEligibleSession,
     NetworkUnavailable,
     ActionFailed,
@@ -42,7 +50,7 @@ enum class AdminLoginApprovalMessage {
 interface AdminLoginApprovalRepository {
     suspend fun getPendingLoginRequests(): Result<List<AdminLoginRequestSummary>>
 
-    suspend fun approveLoginRequest(requestId: String): Result<AdminLoginApprovalResult>
+    suspend fun approveLoginRequest(requestId: String, code: String): Result<AdminLoginApprovalResult>
 
     suspend fun rejectLoginRequest(requestId: String): Result<AdminLoginApprovalResult>
 }

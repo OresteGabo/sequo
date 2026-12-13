@@ -69,6 +69,18 @@ class CustomerSessionInvalidationTest {
         }
     }
 
+    @Test
+    fun adminApprovalNeverUsesCredentialsForADifferentProfileOrEmail() = runBlocking {
+        CachedSession { error("Matching the stored account must not make an HTTP request") }.use { fixture ->
+            val account = checkNotNull(fixture.repository.getRememberedUser()).copy(email = "staff@example.test")
+            fixture.repository.rememberUser(account)
+            assertTrue(fixture.repository.adminApprovalAccessToken(account, rejectedToken = null) != null)
+            assertNull(fixture.repository.adminApprovalAccessToken(account.copy(email = "other@example.test"), rejectedToken = null))
+            fixture.repository.rememberUser(account.copy(id = "different-account"))
+            assertNull(fixture.repository.adminApprovalAccessToken(account, rejectedToken = "access"))
+        }
+    }
+
     private class CachedSession(responseStatus: (String) -> Int) : AutoCloseable {
         private val store = object : AuthSessionStore {
             var session: AuthSession? = AuthSession("access", "refresh", 3600)

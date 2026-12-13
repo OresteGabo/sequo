@@ -119,6 +119,7 @@ fun AuthScreen(
     appleSignInInProgress: Boolean = false,
     onGoogleLogin: () -> Unit,
     onAppleLogin: () -> Unit,
+    onLinkApple: (() -> Unit)? = null,
     onFacebookLogin: () -> Unit = {},
     onWhatsAppLogin: () -> Unit = {},
     onPasskeyLogin: () -> Unit = {},
@@ -157,6 +158,7 @@ fun AuthScreen(
             onLocalFixtureLogin = onLocalFixtureLogin,
             localFixtureBusy = authBusy,
             onAppleLogin = onAppleLogin,
+            onLinkApple = onLinkApple,
             googleSignInInProgress = googleSignInInProgress,
             appleSignInInProgress = appleSignInInProgress,
             rememberedUser = rememberedUser,
@@ -185,6 +187,7 @@ private fun SocialAuthPage(
     language: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
     onAppleLogin: () -> Unit,
+    onLinkApple: (() -> Unit)?,
     googleSignInInProgress: Boolean,
     appleSignInInProgress: Boolean,
     rememberedUser: CurrentUser?,
@@ -263,6 +266,7 @@ private fun SocialAuthPage(
                     appleSignInInProgress = appleSignInInProgress,
                     onGoogleLogin = onGoogleLogin,
                     onAppleLogin = onAppleLogin,
+                    onLinkApple = onLinkApple,
                     onFacebookLogin = onFacebookLogin,
                     onWhatsAppLogin = onWhatsAppLogin,
                     onPasskeyLogin = onPasskeyLogin,
@@ -963,6 +967,7 @@ private fun ProviderIconRow(
     appleSignInInProgress: Boolean,
     onGoogleLogin: () -> Unit,
     onAppleLogin: () -> Unit,
+    onLinkApple: (() -> Unit)?,
     onFacebookLogin: () -> Unit,
     onWhatsAppLogin: () -> Unit,
     onPasskeyLogin: () -> Unit,
@@ -1090,6 +1095,14 @@ private fun ProviderIconRow(
                     )
                 }
             }
+            if (onLinkApple != null) {
+                TextButton(
+                    onClick = onLinkApple,
+                    enabled = !googleSignInInProgress && !appleSignInInProgress,
+                ) {
+                    Text(appText(Res.string.auth_owner_apple_link_title), textAlign = TextAlign.Center)
+                }
+            }
         }
     }
 }
@@ -1106,7 +1119,7 @@ private fun RememberedAccountButton(
     val accountLabel = if (friendlyLabelOnly) {
         safeAccountSwitchLabel(user?.backendDisplayName) ?: safeAccountSwitchLabel(user?.name)
     } else {
-        user?.email?.takeIf { it.isNotBlank() } ?: user?.displayName
+        user?.emailForDisplay?.takeIf { it.isNotBlank() } ?: user?.displayName
     }
 
     Button(

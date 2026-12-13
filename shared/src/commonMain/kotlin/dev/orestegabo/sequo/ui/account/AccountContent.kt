@@ -2,6 +2,7 @@ package dev.orestegabo.sequo.ui.account
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
@@ -10,9 +11,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.auth.CurrentUser
+import dev.orestegabo.sequo.core.auth.DisplayEmailUpdateException
+import dev.orestegabo.sequo.core.auth.DisplayEmailUpdateFailure
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
 import dev.orestegabo.sequo.core.catalog.CustomerBenefits
 import dev.orestegabo.sequo.core.catalog.CustomerReferralClaim
@@ -28,6 +35,7 @@ import kotlinx.coroutines.launch
 import sequo.shared.generated.resources.*
 
 private enum class AccountDetail { Profile, Addresses, Benefits, About, Data, Delete }
+private const val MaxDisplayEmailLength = 254
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,13 +56,16 @@ internal fun AccountContent(
     onSwitchAccount: () -> Unit,
     onLogout: () -> Unit,
     onRequestAccountDeletion: suspend () -> Unit,
+    onUpdateDisplayEmail: suspend (String) -> Unit,
     accountAccessToken: suspend () -> String?,
     exportPreferences: Map<String, String>,
-    pendingAdminLoginRequestCount: Int = 0,
-    onAdminLoginRequestsClick: () -> Unit = {},
+    pendingAdminLoginRequestCount: Int?,
+    onAdminLoginRequestsClick: () -> Unit,
 ) {
     var detail by remember(currentUser?.id, isGuest) { mutableStateOf<AccountDetail?>(null) }
     var deletionSubmitting by remember(currentUser?.id) { mutableStateOf(false) }
+    var emailSubmitting by remember(currentUser?.id) { mutableStateOf(false) }
+    val sheetSubmitting = deletionSubmitting || emailSubmitting
     val name = currentUser?.displayName?.trim() ?: appText(Res.string.account_customer)
     val profileProvider = AccountProfileProvider.fromBackend(currentUser?.provider)
     if (isGuest) {
@@ -62,7 +73,7 @@ internal fun AccountContent(
     } else {
         SettingsProfileCard(
             name = name,
-            email = currentUser?.email?.takeIf { it.isNotBlank() },
+            email = currentUser?.emailForDisplay,
             provider = profileProvider,
             onOpenProfile = { detail = AccountDetail.Profile },
         )
@@ -74,10 +85,11 @@ internal fun AccountContent(
         SettingsDivider()
         SettingsRow(Icons.Filled.LocalOffer, appText(Res.string.benefits_title),
             subtitle = appText(Res.string.settings_benefits_hint), onClick = { detail = AccountDetail.Benefits })
-        if (pendingAdminLoginRequestCount > 0) {
+        if (pendingAdminLoginRequestCount != null) {
             SettingsDivider()
             SettingsRow(Icons.Filled.Security, appText(Res.string.admin_login_title),
-                value = pendingAdminLoginRequestCount.toString(), onClick = onAdminLoginRequestsClick)
+                value = pendingAdminLoginRequestCount.takeIf { it > 0 }?.toString(),
+                onClick = onAdminLoginRequestsClick)
         }
     }
     if (!isGuest) SettingsGroup(appText(Res.string.settings_data_privacy)) {
@@ -115,15 +127,15 @@ internal fun AccountContent(
     }
     detail?.let { page ->
         ModalBottomSheet(
-            onDismissRequest = { if (!deletionSubmitting) detail = null },
+            onDismissRequest = { if (!deletionSubmitting && !emailSubmitting) detail = null },
             sheetState = rememberModalBottomSheetState(
                 skipPartiallyExpanded = true,
-                confirmValueChange = { !deletionSubmitting || it != SheetValue.Hidden },
+                confirmValueChange = { it != SheetValue.Hidden || (!deletionSubmitting && !emailSubmitting) },
             ),
-            sheetGesturesEnabled = !deletionSubmitting,
+            sheetGesturesEnabled = !sheetSubmitting,
             properties = ModalBottomSheetProperties(
-                shouldDismissOnBackPress = !deletionSubmitting,
-                shouldDismissOnClickOutside = !deletionSubmitting,
+                shouldDismissOnBackPress = !sheetSubmitting,
+                shouldDismissOnClickOutside = !sheetSubmitting,
             ),
         ) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
@@ -137,14 +149,21 @@ internal fun AccountContent(
                         AccountDetail.Data -> Res.string.settings_download_data
                         AccountDetail.Delete -> Res.string.settings_delete_account
                     }), modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = { if (!deletionSubmitting) detail = null }, enabled = !deletionSubmitting) {
+                    IconButton(onClick = { if (!sheetSubmitting) detail = null }, enabled = !sheetSubmitting) {
                         Icon(Icons.Filled.Close, appText(Res.string.settings_close))
                     }
                 }
                 when (page) {
                     AccountDetail.Profile -> {
                         ProfileField(appText(Res.string.settings_name), name)
-                        ProfileField(appText(Res.string.settings_email), currentUser?.email ?: appText(Res.string.account_no_email))
+                        key(currentUser?.id) {
+                            ProfileEmailField(
+                                email = currentUser?.emailForDisplay,
+                                canEdit = currentUser?.canEditDisplayEmail == true,
+                                onSubmittingChange = { emailSubmitting = it },
+                                onUpdate = onUpdateDisplayEmail,
+                            )
+                        }
                         ProfileField(
                             appText(Res.string.account_provider),
                             profileProvider?.displayLabel() ?: appText(Res.string.account_unknown),
@@ -165,6 +184,101 @@ internal fun AccountContent(
                             onRequestAccountDeletion = onRequestAccountDeletion,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileEmailField(
+    email: String?,
+    canEdit: Boolean,
+    onSubmittingChange: (Boolean) -> Unit,
+    onUpdate: suspend (String) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var submitting by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<DisplayEmailUpdateFailure?>(null) }
+    val scope = rememberCoroutineScope()
+    val emailLabel = appText(Res.string.settings_email)
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!editing || !canEdit) {
+            ProfileField(emailLabel, email ?: appText(Res.string.account_no_email))
+            if (canEdit) {
+                TextButton(onClick = {
+                    draft = email.orEmpty()
+                    failure = null
+                    editing = true
+                }) {
+                    Text(appText(Res.string.settings_edit_email_display))
+                }
+            }
+        } else {
+            val preference = draft.trim()
+            val visibleFailure = if (preference.length > MaxDisplayEmailLength) DisplayEmailUpdateFailure.InvalidAddress else failure
+            Text(appText(Res.string.settings_email_display_hint), style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(
+                value = draft,
+                onValueChange = {
+                    draft = it
+                    failure = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(emailLabel) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false),
+                singleLine = true,
+                enabled = !submitting,
+                isError = visibleFailure == DisplayEmailUpdateFailure.InvalidAddress ||
+                    visibleFailure == DisplayEmailUpdateFailure.DifferentMailbox,
+            )
+            visibleFailure?.let { reason ->
+                val message = when (reason) {
+                    DisplayEmailUpdateFailure.InvalidAddress -> Res.string.settings_email_display_invalid
+                    DisplayEmailUpdateFailure.DifferentMailbox -> Res.string.settings_email_display_different_mailbox
+                    DisplayEmailUpdateFailure.SessionUnavailable -> Res.string.settings_email_display_session_unavailable
+                    DisplayEmailUpdateFailure.Unavailable -> Res.string.settings_email_display_unavailable
+                }
+                Text(
+                    appText(message),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(
+                    onClick = { editing = false },
+                    enabled = !submitting,
+                ) { Text(appText(Res.string.common_cancel)) }
+                Button(
+                    enabled = !submitting && preference.length in 1..MaxDisplayEmailLength && preference != email,
+                    onClick = {
+                        if (!submitting) {
+                            submitting = true
+                            onSubmittingChange(true)
+                            failure = null
+                            scope.launch {
+                                try {
+                                    onUpdate(preference)
+                                    editing = false
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: DisplayEmailUpdateException) {
+                                    failure = error.reason
+                                } catch (_: Exception) {
+                                    failure = DisplayEmailUpdateFailure.Unavailable
+                                } finally {
+                                    submitting = false
+                                    onSubmittingChange(false)
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    Text(appText(if (submitting) Res.string.settings_email_display_saving else Res.string.settings_email_display_save))
                 }
             }
         }

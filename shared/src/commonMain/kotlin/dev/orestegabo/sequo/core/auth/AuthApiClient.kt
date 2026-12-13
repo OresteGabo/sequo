@@ -6,7 +6,9 @@ import dev.orestegabo.sequo.core.network.createSequoHttpClient
 import dev.orestegabo.sequo.core.network.defaultNetworkJson
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
@@ -14,6 +16,9 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.SerialName
@@ -91,6 +96,40 @@ class AuthApiClient(
         deviceId: String = initialDeviceId,
         previousRefreshToken: String? = null,
     ): AuthApiResponse = loginWithSocialToken(SocialLoginProvider.Apple, idToken, deviceId, previousRefreshToken, challengeId)
+
+    internal suspend fun linkAppleToOwner(
+        linkToken: String,
+        idToken: String,
+        challengeId: String,
+        deviceId: String,
+        previousRefreshToken: String?,
+    ): AuthSession {
+        val response = httpClient.post("${baseUrl.trimEnd('/')}/api/auth/apple/link") {
+            expectSuccess = false
+            contentType(ContentType.Application.Json)
+            setBody(
+                OwnerAppleLinkRequest(
+                    linkToken = linkToken,
+                    token = idToken,
+                    challengeId = challengeId,
+                    device = DeviceRequest(deviceId, AppSource.SequoApp, previousRefreshToken),
+                )
+            )
+        }
+        if (response.status.isSuccess()) return response.body()
+        val status = response.status.value
+        val body = response.bodyAsText()
+        deviceSessionConflict(status, body)?.let { throw it }
+        val errorCode = runCatching { defaultNetworkJson.decodeFromString<AuthErrorResponse>(body).code }.getOrNull()
+        val message = when (errorCode) {
+            "apple_link_invalid" -> AuthUserMessage.OwnerAppleLinkExpired
+            "apple_link_denied", "invalid_request" -> AuthUserMessage.OwnerAppleLinkDenied
+            "apple_link_email_mismatch" -> AuthUserMessage.OwnerAppleLinkEmailMismatch
+            "apple_link_already_linked" -> AuthUserMessage.OwnerAppleLinkAlreadyLinked
+            else -> if (status == 429) AuthUserMessage.TooManyAttempts else AuthUserMessage.AuthenticationUnavailable
+        }
+        throw AuthApiException(status, message)
+    }
 
     private suspend fun loginWithSocialToken(
         provider: SocialLoginProvider,
@@ -173,6 +212,27 @@ class AuthApiClient(
                 cause = error,
             )
         }
+    }
+
+    internal suspend fun updateDisplayEmail(accessToken: String, email: String): CurrentUser {
+        val response = httpClient.put("${baseUrl.trimEnd('/')}/api/auth/me/display-email") {
+            expectSuccess = false
+            bearerAuth(accessToken)
+            contentType(ContentType.Application.Json)
+            setBody(DisplayEmailRequest(email))
+        }
+        if (response.status.isSuccess()) return response.body()
+        if (response.status == HttpStatusCode.Unauthorized) {
+            throw DisplayEmailUpdateException(DisplayEmailUpdateFailure.SessionUnavailable)
+        }
+        val body = response.bodyAsText()
+        val code = runCatching { defaultNetworkJson.decodeFromString<AuthErrorResponse>(body).code }.getOrNull()
+        val failure = when (code) {
+            "display_email_invalid" -> DisplayEmailUpdateFailure.InvalidAddress
+            "display_email_not_equivalent" -> DisplayEmailUpdateFailure.DifferentMailbox
+            else -> DisplayEmailUpdateFailure.Unavailable
+        }
+        throw DisplayEmailUpdateException(failure)
     }
 
     suspend fun refreshSession(refreshToken: String, deviceId: String = initialDeviceId): AuthSession {
@@ -310,13 +370,24 @@ data class CurrentUser(
     val provider: String,
     val status: String,
     val publicReference: String? = null,
+    val roles: Set<String> = emptySet(),
+    val active: Boolean = true,
+    val displayEmail: String? = null,
+    val canEditDisplayEmail: Boolean = false,
 ) {
+    val emailForDisplay: String?
+        get() = displayEmail?.takeIf { it.isNotBlank() } ?: email
+
     val displayName: String
         get() = backendDisplayName?.takeIf { it.isNotBlank() }
             ?: name?.takeIf { it.isNotBlank() }
-            ?: email?.substringBefore("@")?.replaceFirstChar { it.uppercase() }
+            ?: emailForDisplay?.substringBefore("@")?.replaceFirstChar { it.uppercase() }
             ?: "Sequo user"
 }
+
+internal enum class DisplayEmailUpdateFailure { InvalidAddress, DifferentMailbox, SessionUnavailable, Unavailable }
+
+internal class DisplayEmailUpdateException(val reason: DisplayEmailUpdateFailure) : Exception(reason.name)
 
 class AuthApiException(
     val statusCode: Int,
@@ -339,6 +410,10 @@ enum class AuthUserMessage {
     GoogleMissingEmail,
     GoogleEmailUnverified,
     GoogleSignInCouldNotVerify,
+    OwnerAppleLinkExpired,
+    OwnerAppleLinkDenied,
+    OwnerAppleLinkEmailMismatch,
+    OwnerAppleLinkAlreadyLinked,
     ProfileLoadFailed,
     SessionRestoreFailed,
 }
@@ -356,6 +431,14 @@ private data class SocialLoginRequest(
     val token: String,
     val device: DeviceRequest,
     val challengeId: String? = null,
+)
+
+@Serializable
+private class OwnerAppleLinkRequest(
+    val linkToken: String,
+    val token: String,
+    val challengeId: String,
+    val device: DeviceRequest,
 )
 
 @Serializable
@@ -377,6 +460,9 @@ private data class EmailLoginRequest(
     val email: String,
     val password: String,
 )
+
+@Serializable
+private class DisplayEmailRequest(val displayEmail: String)
 
 @Serializable
 private data class RefreshRequest(
