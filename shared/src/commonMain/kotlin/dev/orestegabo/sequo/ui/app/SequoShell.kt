@@ -81,6 +81,7 @@ import sequo.shared.generated.resources.*
 internal fun SequoShell(
     currentUser: CurrentUser?,
     adminLoginApproval: ForegroundAdminApprovalState?,
+    onScanAdminLoginQr: () -> Unit,
     cartAccessToken: suspend () -> String?,
     loadSavedAddresses: suspend () -> List<SavedDeliveryAddress>,
     isGuest: Boolean,
@@ -408,6 +409,7 @@ internal fun SequoShell(
             requests = adminRequests.requests,
             isLoading = adminRequests.isLoading,
             hasError = adminRequests.hasError,
+            onScanQr = onScanAdminLoginQr,
             onRefresh = adminLoginApproval::refresh,
             onApprove = { adminLoginApproval.openRequest(it.requestId) },
             onReject = { adminLoginApproval.reject(it.requestId) },

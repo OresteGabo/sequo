@@ -106,6 +106,20 @@ internal class ForegroundAdminApprovalState(
         submit(requestId) { rejectLoginRequest(requestId) }
     }
 
+    fun recordQrApproval(requestId: String) {
+        resolvedIds.add(requestId)
+        if (resumePromptId == requestId) resumePromptId = null
+        val current = mutableState.value
+        val matchesPrompt = current.prompt?.requestId == requestId
+        mutableState.value = current.copy(
+            requests = current.requests.filterNot { it.requestId == requestId },
+            prompt = current.prompt.takeUnless { matchesPrompt },
+            failure = current.failure.takeUnless { matchesPrompt },
+            feedback = AdminLoginApprovalMessage.RequestApproved,
+        )
+        refresh()
+    }
+
     fun clearFeedback() {
         mutableState.value = mutableState.value.copy(feedback = null)
     }

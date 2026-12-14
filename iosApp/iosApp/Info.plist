@@ -17,6 +17,8 @@
 	</array>
 	<key>GIDClientID</key>
 	<string>92804430098-q92ufo08vjdsu285cek8993os6tgv2gl.apps.googleusercontent.com</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Use the camera to scan the QR code shown when signing in to Sequo Admin.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>Use your location to place an accurate delivery pin when you save an address.</string>
 </dict>

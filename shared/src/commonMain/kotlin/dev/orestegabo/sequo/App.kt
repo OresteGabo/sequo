@@ -50,6 +50,7 @@ import dev.orestegabo.sequo.core.auth.rememberBiometricAuthenticator
 import dev.orestegabo.sequo.core.auth.rememberSecureTokenStorage
 import dev.orestegabo.sequo.feature.auth.AccountSwitchConfirmationDialog
 import dev.orestegabo.sequo.feature.auth.AdminLoginApprovalDialog
+import dev.orestegabo.sequo.feature.auth.AdminLoginQrApprovalDialog
 import dev.orestegabo.sequo.feature.auth.AuthScreen
 import dev.orestegabo.sequo.feature.auth.ForegroundAdminApprovalState
 import dev.orestegabo.sequo.feature.auth.OwnerAppleLinkDialog
@@ -533,6 +534,8 @@ private fun SequoApp(
             AdminLoginApprovalApiClient(accessTokenProvider = { authRepository.adminApprovalAccessToken(account, it) })
         }
     }
+    var scanningAdminLoginQr by remember(adminApprovalClient) { mutableStateOf(false) }
+    var adminLoginCodeRequestId by remember(adminApprovalClient) { mutableStateOf<String?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val canShowAdminApproval = !showSplash && sessionRestoreChecked && !sessionClosing && !deletionInProgress && !choosingAccount
     DisposableEffect(adminApprovalClient) { onDispose { adminApprovalClient?.close() } }
@@ -543,9 +546,25 @@ private fun SequoApp(
             }
         }
     }
-    if (canShowAdminApproval && adminApproval != null) {
+    if (canShowAdminApproval && adminApproval != null && adminApprovalClient != null) {
         val approval by adminApproval.state.collectAsState()
-        approval.prompt?.let { request ->
+        if (scanningAdminLoginQr) {
+            key(adminApproval) {
+                CompositionLocalProvider(LocalAppLanguage provides language) {
+                    AdminLoginQrApprovalDialog(
+                        client = adminApprovalClient,
+                        onApproved = adminApproval::recordQrApproval,
+                        onDismiss = { scanningAdminLoginQr = false },
+                        onUseBrowserCode = approval.prompt?.let { request ->
+                            {
+                                adminLoginCodeRequestId = request.requestId
+                                scanningAdminLoginQr = false
+                            }
+                        },
+                    )
+                }
+            }
+        } else approval.prompt?.let { request ->
             key(adminApproval, approval.promptPresentation) {
                 CompositionLocalProvider(LocalAppLanguage provides language) {
                     AdminLoginApprovalDialog(
@@ -553,7 +572,12 @@ private fun SequoApp(
                         submitting = approval.isSubmitting,
                         failure = approval.failure,
                         onConfirm = adminApproval::approve,
+                        onScanQr = {
+                            adminLoginCodeRequestId = null
+                            scanningAdminLoginQr = true
+                        },
                         onDismiss = adminApproval::dismissPrompt,
+                        startInCodeEntry = adminLoginCodeRequestId == request.requestId,
                     )
                 }
             }
@@ -768,6 +792,7 @@ private fun SequoApp(
         SequoShell(
             currentUser = currentUser,
             adminLoginApproval = adminApproval,
+            onScanAdminLoginQr = { scanningAdminLoginQr = true },
             initialDestination = if (returnToSettings) SequoSection.Settings else SequoSection.Home,
             cartAccessToken = { authRepository.getSavedSession()?.accessToken },
             loadSavedAddresses = authRepository::savedAddresses,

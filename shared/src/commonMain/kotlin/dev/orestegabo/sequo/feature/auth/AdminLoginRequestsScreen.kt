@@ -56,6 +56,7 @@ fun AdminLoginRequestsScreen(
     requests: List<AdminLoginRequestSummary>,
     isLoading: Boolean,
     hasError: Boolean,
+    onScanQr: () -> Unit,
     onRefresh: () -> Unit,
     onApprove: (AdminLoginRequestSummary) -> Unit,
     onReject: (AdminLoginRequestSummary) -> Unit,
@@ -91,6 +92,9 @@ fun AdminLoginRequestsScreen(
                             ApprovalFeedback(resource, isError = message != AdminLoginApprovalMessage.RequestRejected &&
                                 message != AdminLoginApprovalMessage.RequestApproved)
                         }
+                    }
+                    Button(onClick = onScanQr, enabled = busyRequestId == null) {
+                        Text(appText(Res.string.admin_login_scan_qr))
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -163,9 +167,13 @@ fun AdminLoginApprovalDialog(
     submitting: Boolean,
     failure: AdminLoginApprovalMessage?,
     onConfirm: (String) -> Unit,
+    onScanQr: () -> Unit,
     onDismiss: () -> Unit,
+    startInCodeEntry: Boolean = false,
 ) {
     val keypad = remember(request.keypadKeys) { AdminLoginCodeInput.keypad(request.keypadKeys) }
+    var codeEntryRequested by remember(request.requestId) { mutableStateOf(startInCodeEntry) }
+    val showCodeEntry = !request.qrAvailable || codeEntryRequested
     var code by remember(request.requestId, keypad) { mutableStateOf("") }
     var submittedCode by remember(request.requestId, keypad) { mutableStateOf<String?>(null) }
     var invalidClipboard by remember(request.requestId, keypad) { mutableStateOf(false) }
@@ -202,8 +210,18 @@ fun AdminLoginApprovalDialog(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(appText(Res.string.admin_login_prompt_detail))
-                if (canRetry) {
+                if (showCodeEntry) {
+                    OutlinedButton(onClick = onScanQr, enabled = !submitting) {
+                        Text(appText(Res.string.admin_login_scan_qr))
+                    }
+                    Text(appText(Res.string.admin_login_prompt_detail))
+                } else {
+                    Text(appText(Res.string.admin_login_warning))
+                    if (canRetry) TextButton(onClick = { codeEntryRequested = true }) {
+                        Text(appText(Res.string.admin_login_enter_browser_code))
+                    }
+                }
+                if (showCodeEntry && canRetry) {
                     if (keypad == null) {
                         OutlinedTextField(
                             value = code,
@@ -229,7 +247,7 @@ fun AdminLoginApprovalDialog(
                 shownFailure?.let { message ->
                     approvalFeedbackResource(message)?.let { ApprovalFeedback(it) }
                 }
-                if (canRetry && keypad != null) {
+                if (showCodeEntry && canRetry && keypad != null) {
                     AdminLoginCodePad(
                         keypad = keypad,
                         enabled = inputEnabled,
@@ -266,7 +284,11 @@ fun AdminLoginApprovalDialog(
             }
         },
         confirmButton = {
-            if (keypad == null) {
+            if (!showCodeEntry) {
+                Button(onClick = onScanQr, enabled = !submitting) {
+                    Text(appText(Res.string.admin_login_scan_qr))
+                }
+            } else if (keypad == null) {
                 Button(onClick = submitCode, enabled = inputEnabled && codeToSubmit != null) {
                     Text(appText(if (submitting) Res.string.admin_login_approving else Res.string.admin_login_approve))
                 }
@@ -281,7 +303,7 @@ fun AdminLoginApprovalDialog(
 }
 
 @Composable
-private fun ApprovalFeedback(resource: StringResource, isError: Boolean = true) {
+internal fun ApprovalFeedback(resource: StringResource, isError: Boolean = true) {
     Text(
         appText(resource),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -296,11 +318,12 @@ internal fun adminLoginApprovalMessageText(message: AdminLoginApprovalMessage): 
     return appText(resource)
 }
 
-private fun approvalFeedbackResource(message: AdminLoginApprovalMessage): StringResource? = when (message) {
+internal fun approvalFeedbackResource(message: AdminLoginApprovalMessage): StringResource? = when (message) {
     AdminLoginApprovalMessage.PendingRequestsLoaded -> null
     AdminLoginApprovalMessage.RequestApproved -> Res.string.admin_login_approved
     AdminLoginApprovalMessage.RequestRejected -> Res.string.admin_login_rejected
     AdminLoginApprovalMessage.IncorrectCode -> Res.string.admin_login_code_incorrect
+    AdminLoginApprovalMessage.QrUnavailable -> Res.string.admin_login_qr_unavailable
     AdminLoginApprovalMessage.RequestExpired -> Res.string.admin_login_request_expired
     AdminLoginApprovalMessage.RequestResolved -> Res.string.admin_login_request_resolved
     AdminLoginApprovalMessage.TooManyAttempts -> Res.string.admin_login_too_many_attempts
@@ -310,7 +333,7 @@ private fun approvalFeedbackResource(message: AdminLoginApprovalMessage): String
 }
 
 @Composable
-private fun requestDeviceLabel(request: AdminLoginRequestSummary): String {
+internal fun requestDeviceLabel(request: AdminLoginRequestSummary): String {
     val labels = listOfNotNull(safeDeviceLabel(request.deviceLabel), knownBrowserName(request.browserInfo))
         .distinctBy { it.lowercase() }
     return if (labels.isEmpty()) appText(Res.string.admin_login_browser_fallback) else labels.joinToString(" · ")

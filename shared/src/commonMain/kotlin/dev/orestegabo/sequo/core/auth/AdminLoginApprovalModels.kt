@@ -15,6 +15,7 @@ data class AdminLoginRequestSummary(
     val requestedAt: String,
     val expiresAt: String,
     val keypadKeys: String? = null,
+    val qrAvailable: Boolean = false,
 )
 
 @Serializable
@@ -41,6 +42,7 @@ enum class AdminLoginApprovalMessage {
     RequestExpired,
     RequestResolved,
     IncorrectCode,
+    QrUnavailable,
     TooManyAttempts,
     NoEligibleSession,
     NetworkUnavailable,

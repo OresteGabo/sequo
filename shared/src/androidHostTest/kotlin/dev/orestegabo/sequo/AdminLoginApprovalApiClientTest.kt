@@ -68,6 +68,61 @@ class AdminLoginApprovalApiClientTest {
     }
 
     @Test
+    fun previewsAndApprovesQrWithTheSignedInAccountAndNoTokenInTheUrl() = runBlocking {
+        val token = "A".repeat(43)
+        val paths = mutableListOf<String>()
+        val http = mockHttp(MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("Bearer fixture-access", request.headers[HttpHeaders.Authorization])
+            assertFalse(request.url.toString().contains(token))
+            assertEquals("""{"token":"$token"}""", (request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString())
+            paths += request.url.encodedPath
+            if (paths.size == 1) {
+                respond(
+                    """{"requestId":"request-1","deviceLabel":"Firefox","requestedAt":"2030-01-01T00:00:00Z","expiresAt":"2030-01-01T00:03:00Z"}""",
+                    headers = JsonHeaders,
+                )
+            } else {
+                respond("""{"status":"APPROVED"}""", headers = JsonHeaders)
+            }
+        })
+        val client = AdminLoginApprovalApiClient(accessTokenProvider = { "fixture-access" }, httpClient = http)
+        try {
+            val request = client.previewQrLoginRequest(token).getOrThrow()
+            assertEquals("Firefox", request.deviceLabel)
+            assertNull(request.keypadKeys)
+            assertEquals(1, paths.size)
+            assertEquals(AdminLoginApprovalStatus.Approved, client.approveQrLoginRequest(token).getOrThrow().status)
+            assertEquals(
+                listOf("/api/admin-auth/mobile/login-requests/qr/preview", "/api/admin-auth/mobile/login-requests/qr/approve"),
+                paths,
+            )
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun qrDenialUsesLocalFeedbackWithoutExposingTheResponse() = runBlocking {
+        val http = mockHttp(MockEngine {
+            respond(
+                """{"code":"admin_login_qr_denied","message":"fixture server detail"}""",
+                HttpStatusCode.Forbidden,
+                JsonHeaders,
+            )
+        })
+        val client = AdminLoginApprovalApiClient(accessTokenProvider = { "fixture-access" }, httpClient = http)
+        try {
+            val result = client.previewQrLoginRequest("A".repeat(43))
+            val error = assertFailsWith<AdminLoginApprovalException> { result.getOrThrow() }
+            assertEquals(AdminLoginApprovalMessage.QrUnavailable, error.messageKey)
+            assertFalse(error.toString().contains("fixture server detail"))
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
     fun discoversANewRequestThroughForegroundPollingWithoutManualRefresh() = runBlocking {
         var firstRead = true
         val http = mockHttp(MockEngine {

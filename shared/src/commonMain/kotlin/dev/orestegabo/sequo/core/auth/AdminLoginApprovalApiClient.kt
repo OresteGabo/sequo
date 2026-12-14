@@ -53,6 +53,22 @@ class AdminLoginApprovalApiClient(
             }
         }.map(AdminLoginApprovalResponseDto::toResult)
 
+    internal suspend fun previewQrLoginRequest(qrToken: String): Result<AdminLoginRequestSummary> =
+        postQr("preview", qrToken)
+
+    internal suspend fun approveQrLoginRequest(qrToken: String): Result<AdminLoginApprovalResult> =
+        postQr<AdminLoginApprovalResponseDto>("approve", qrToken).map(AdminLoginApprovalResponseDto::toResult)
+
+    private suspend inline fun <reified T> postQr(action: String, qrToken: String): Result<T> =
+        call { token ->
+            httpClient.post("$requestsUrl/qr/$action") {
+                expectSuccess = false
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody(AdminLoginQrRequestDto(qrToken))
+            }
+        }
+
     fun close() {
         httpClient.close()
     }
@@ -86,6 +102,9 @@ class AdminLoginApprovalApiClient(
 class AdminLoginApprovalException(
     val messageKey: AdminLoginApprovalMessage,
 ) : Exception(messageKey.name)
+
+@Serializable
+private class AdminLoginQrRequestDto(val token: String)
 
 @Serializable
 private class AdminLoginCodeRequestDto(val code: String)
@@ -126,7 +145,14 @@ private suspend fun HttpResponse.approvalMessage(): AdminLoginApprovalMessage =
             if (errorCode == "admin_login_code_incorrect") AdminLoginApprovalMessage.IncorrectCode
             else AdminLoginApprovalMessage.ActionFailed
         }
-        HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden -> AdminLoginApprovalMessage.NoEligibleSession
+        HttpStatusCode.Unauthorized -> AdminLoginApprovalMessage.NoEligibleSession
+        HttpStatusCode.Forbidden -> {
+            val errorCode = runCatching {
+                defaultNetworkJson.decodeFromString<AdminLoginApprovalErrorDto>(bodyAsText()).code
+            }.getOrNull()
+            if (errorCode == "admin_login_qr_denied") AdminLoginApprovalMessage.QrUnavailable
+            else AdminLoginApprovalMessage.NoEligibleSession
+        }
         HttpStatusCode.Gone -> AdminLoginApprovalMessage.RequestExpired
         HttpStatusCode.Conflict -> AdminLoginApprovalMessage.RequestResolved
         HttpStatusCode.TooManyRequests -> AdminLoginApprovalMessage.TooManyAttempts

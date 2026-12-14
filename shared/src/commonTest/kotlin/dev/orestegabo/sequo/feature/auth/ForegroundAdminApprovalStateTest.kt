@@ -145,6 +145,21 @@ class ForegroundAdminApprovalStateTest {
     }
 
     @Test
+    fun qrApprovalClearsOnlyItsRequestAcrossRefreshes() = withForegroundScope { scope ->
+        val state = approvalState()
+        val repository = FakeRepository(listOf(request("qr-request"), request("other")))
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { state.pollWhileForeground(repository) }
+        assertEquals("qr-request", state.state.value.prompt?.requestId)
+
+        state.recordQrApproval("qr-request")
+
+        assertEquals(listOf("other"), state.state.value.requests.map { it.requestId })
+        assertEquals("other", state.state.value.prompt?.requestId)
+        assertEquals(AdminLoginApprovalMessage.RequestApproved, state.state.value.feedback)
+        assertTrue(repository.submittedCodes.isEmpty())
+    }
+
+    @Test
     fun attemptThrottleKeepsTheRequestAvailableForRetry() = withForegroundScope { scope ->
         val state = approvalState()
         val repository = FakeRepository(listOf(request("first"))).apply {
