@@ -139,6 +139,7 @@ internal data class SequoPromo(
 internal data class ProductOption(
     val id: String, val name: String, val priceDeltaCfa: Int, val active: Boolean,
     val measureAmount: String? = null,
+    val imageUrl: String? = null,
 )
 
 @Serializable

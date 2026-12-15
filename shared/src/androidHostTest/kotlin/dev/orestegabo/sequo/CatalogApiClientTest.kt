@@ -7,6 +7,7 @@ import dev.orestegabo.sequo.core.catalog.catalogPhotoRequestUrl
 import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
 import dev.orestegabo.sequo.core.catalog.marketShopDirectory
 import dev.orestegabo.sequo.core.catalog.searchProducts
+import dev.orestegabo.sequo.core.catalog.selectedColor
 import dev.orestegabo.sequo.core.catalog.storefrontPhotoUrl
 import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.ui.markets.marketKey
@@ -63,6 +64,45 @@ class CatalogApiClientTest {
             val expected = listOf(cover, firstSupplement, secondSupplement)
             assertEquals(expected, catalog.products.single().product.catalogPhotoSources())
             assertEquals(expected, catalog.shops.single().products.single().catalogPhotoSources())
+        }
+    }
+
+    @Test fun colorPhotosFollowActiveOptionsWhileOldCatalogEntriesKeepTheirCover() = runBlocking {
+        val cover = "/api/catalog/products/product-new/image"
+        val bluePhoto = "https://fixtures.invalid/shirt-blue.jpg"
+        val redPhoto = "https://fixtures.invalid/shirt-red.jpg"
+        val listing = product.dropLast(1) + """,
+            "imageUrl":"$cover","cameraVerified":true,
+            "customizations":[
+                {"id":"size","name":"Taille","type":"SIZE","minChoices":1,"maxChoices":1,"options":[
+                    {"id":"m","name":"M","active":true,"priceDeltaCfa":0,"imageUrl":"$redPhoto"}
+                ]},
+                {"id":"color","name":"Couleur","type":"COLOR","minChoices":1,"maxChoices":1,"options":[
+                    {"id":"blue","name":"Bleu","active":true,"priceDeltaCfa":0,"imageUrl":"$bluePhoto"},
+                    {"id":"red","name":"Rouge","active":true,"priceDeltaCfa":0,"imageUrl":"$redPhoto"},
+                    {"id":"black","name":"Noir","active":true,"priceDeltaCfa":0},
+                    {"id":"white","name":"Blanc","active":false,"priceDeltaCfa":0,"imageUrl":"$redPhoto"},
+                    {"id":"cream","name":"Crème","active":true,"priceDeltaCfa":0,"imageUrl":"http://fixtures.invalid/unsafe.jpg"}
+                ]}
+            ]}"""
+        withCatalog(response(merchantProducts = listing, globalProducts = listing)) { client ->
+            val item = client.home().products.single().product
+            val size = mapOf("size" to setOf("m"))
+            assertNull(item.selectedColor(size))
+            val blue = item.selectedColor(size + ("color" to setOf("blue")))
+            assertEquals("blue", blue?.optionId)
+            assertEquals("Bleu", blue?.name)
+            assertEquals(bluePhoto, blue?.imageSource)
+            assertEquals(redPhoto, item.selectedColor(size + ("color" to setOf("red")))?.imageSource)
+            val black = item.selectedColor(size + ("color" to setOf("black")))
+            assertEquals("black", black?.optionId)
+            assertNull(black?.imageSource)
+            assertNull(item.selectedColor(size + ("color" to setOf("cream")))?.imageSource)
+            assertNull(item.selectedColor(size + ("color" to setOf("white"))))
+            assertNull(item.selectedColor(size + ("color" to setOf("blue", "red"))))
+            assertNull(item.selectedColor(emptyMap()))
+            assertEquals(listOf(cover), item.catalogPhotoSources())
+            assertTrue(item.isCameraVerified)
         }
     }
 

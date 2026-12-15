@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequo.core.catalog.ProductColorSelection
 import dev.orestegabo.sequo.core.catalog.catalogCameraVersion
 import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
 import dev.orestegabo.sequo.feature.settings.appText
@@ -50,29 +51,47 @@ import kotlinx.coroutines.launch
 import sequo.shared.generated.resources.*
 
 @Composable
-internal fun ProductDetailHero(product: SequoProduct) {
+internal fun ProductDetailHero(
+    product: SequoProduct,
+    selectedColor: ProductColorSelection?,
+    colorPhoto: CatalogPhotoState,
+) {
     val sources = remember(product.id, product.imageUrl, product.imageUrls) { product.catalogPhotoSources() }
     key(product.id, sources, product.catalogCameraVersion) {
-        ProductGallery(product, sources)
+        ProductGallery(product, sources, selectedColor, colorPhoto)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProductGallery(product: SequoProduct, sources: List<String>) {
-    val pages: List<String?> = sources.ifEmpty { listOf(null) }
+private fun ProductGallery(
+    product: SequoProduct,
+    sources: List<String>,
+    selectedColor: ProductColorSelection?,
+    colorPhoto: CatalogPhotoState,
+) {
+    val colorSource = selectedColor?.imageSource
+    val availableSources = if (colorSource != null && colorSource !in sources) sources + colorSource else sources
+    val pages: List<String?> = availableSources.ifEmpty { listOf(null) }
     val photos = remember { mutableStateMapOf<String, CatalogPhotoState>() }
     LaunchedEffect(sources) {
         sources.forEach { source ->
             launch { photos[source] = CatalogPhotoState(loadCatalogPhoto(product.id, source, product.catalogCameraVersion)) }
         }
     }
-    fun photoAt(source: String?): CatalogPhotoState =
-        source?.let { photos[it] ?: CatalogPhotoState(loading = true) } ?: CatalogPhotoState()
+    fun photoAt(source: String?): CatalogPhotoState = when {
+        source == null -> CatalogPhotoState()
+        source == colorSource -> photos[source]?.takeIf { it.bitmap != null } ?: colorPhoto
+        else -> photos[source] ?: CatalogPhotoState(loading = true)
+    }
 
-    val pagerState = rememberPagerState(pageCount = { pages.size })
+    val colorPage = if (colorSource == null) 0 else availableSources.indexOf(colorSource)
+    val pagerState = rememberPagerState(initialPage = colorPage, pageCount = { pages.size })
+    LaunchedEffect(selectedColor) {
+        pagerState.scrollToPage(colorPage)
+    }
     val scope = rememberCoroutineScope()
-    var zoomedPage by remember { mutableStateOf<Int?>(null) }
+    var zoomedPage by remember(selectedColor) { mutableStateOf<Int?>(null) }
     val viewPhoto = appText(Res.string.polish_view_photo)
     val positionTemplate = appText(Res.string.photo_gallery_position)
     fun positionLabel(index: Int) = positionTemplate
@@ -97,7 +116,10 @@ private fun ProductGallery(product: SequoProduct, sources: List<String>) {
                     onLongClick = { zoomedPage = index },
                 ),
             ) {
-                ProductPhotoPreview(photo, Modifier.fillMaxSize(), ContentScale.Crop, product.name)
+                val description = if (source != null && source == colorSource && selectedColor != null) {
+                    product.name + ", " + selectedColor.name
+                } else product.name
+                ProductPhotoPreview(photo, Modifier.fillMaxSize(), ContentScale.Crop, description)
                 if (source != null && source == product.imageUrl?.trim() && photo.bitmap != null) {
                     PhotoAuthenticityBadge(
                         product, onDark = true, modifier = Modifier.align(Alignment.TopStart).padding(14.dp),

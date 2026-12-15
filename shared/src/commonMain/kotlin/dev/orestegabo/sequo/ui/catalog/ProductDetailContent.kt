@@ -27,8 +27,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.bargaining.*
 import dev.orestegabo.sequo.core.catalog.CartLine
+import dev.orestegabo.sequo.core.catalog.ProductColorSelection
 import dev.orestegabo.sequo.core.catalog.ProductPurchaseProblem
+import dev.orestegabo.sequo.core.catalog.catalogCameraVersion
 import dev.orestegabo.sequo.core.catalog.productPurchaseProblem
+import dev.orestegabo.sequo.core.catalog.selectedColor
 import dev.orestegabo.sequo.data.*
 import dev.orestegabo.sequo.domain.*
 import dev.orestegabo.sequo.feature.settings.appCatalogText
@@ -139,13 +142,23 @@ internal fun ProductDetailContent(
     val cachedShop = listing?.shop ?: allShops.firstOrNull { it.id != null && it.id == product.merchantId }
     val shop = latestShop ?: if (availability == ProductDetailAvailability.OrdersPaused) cachedShop?.copy(openStatus = null) else cachedShop
     val categoryTitle = product.categoryKey?.let { categoryTitles[it] ?: it }
-    ProductDetailHero(product)
+    val initialSelections = previousCartLine?.selections.orEmpty()
+    var selectedOptions by remember(product.id, product.customizations, initialSelections) {
+        mutableStateOf(availableSelectionsForNewCartLine(product.customizations, initialSelections))
+    }
+    val selectedColor = product.selectedColor(selectedOptions)
+    val colorPhoto = rememberCatalogPhoto(product.id, selectedColor?.imageSource, product.catalogCameraVersion)
+    ProductDetailHero(product, selectedColor, colorPhoto)
     Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ProductDetailInfoCard(
             product = product,
             categoryTitle = categoryTitle,
             availability = availability,
             previousCartLine = previousCartLine,
+            selectedOptions = selectedOptions,
+            onSelectOptions = { selectedOptions = it },
+            selectedColor = selectedColor,
+            colorPhoto = colorPhoto,
             onCheckAvailability = ::checkAvailability,
             onRefreshProduct = ::refreshProduct,
             onPurchaseProblem = ::applyPurchaseProblem,
@@ -226,6 +239,10 @@ private fun ProductDetailInfoCard(
     categoryTitle: String?,
     availability: ProductDetailAvailability,
     previousCartLine: CartLine?,
+    selectedOptions: Map<String, Set<String>>,
+    onSelectOptions: (Map<String, Set<String>>) -> Unit,
+    selectedColor: ProductColorSelection?,
+    colorPhoto: CatalogPhotoState,
     onCheckAvailability: () -> Unit,
     onRefreshProduct: suspend () -> Unit,
     onPurchaseProblem: (ProductPurchaseProblem) -> Unit,
@@ -313,7 +330,10 @@ private fun ProductDetailInfoCard(
                 ProductOptionsPanel(
                     product = product,
                     showPricePreview = acceptedThreadId == null,
-                    initialSelections = previousCartLine?.selections.orEmpty(),
+                    selected = selectedOptions,
+                    onSelectOptions = onSelectOptions,
+                    selectedColor = selectedColor,
+                    colorPhoto = colorPhoto,
                     initialPreparationNote = previousCartLine?.preparationNote,
                     onPurchaseProblem = onPurchaseProblem,
                 ) { productId, selections, note ->

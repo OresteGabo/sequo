@@ -2,6 +2,8 @@ package dev.orestegabo.sequo.ui.catalog
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
@@ -9,11 +11,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequo.core.catalog.ProductColorSelection
 import dev.orestegabo.sequo.core.catalog.ProductOptionsClient
 import dev.orestegabo.sequo.core.catalog.ProductOptionsQuote
 import dev.orestegabo.sequo.core.catalog.ProductPurchaseProblem
@@ -31,14 +36,14 @@ import sequo.shared.generated.resources.*
 internal fun ProductOptionsPanel(
     product: SequoProduct,
     showPricePreview: Boolean = true,
-    initialSelections: List<ProductOptionSelection> = emptyList(),
+    selected: Map<String, Set<String>>,
+    onSelectOptions: (Map<String, Set<String>>) -> Unit,
+    selectedColor: ProductColorSelection?,
+    colorPhoto: CatalogPhotoState,
     initialPreparationNote: String? = null,
     onPurchaseProblem: (ProductPurchaseProblem) -> Unit,
     onAdd: suspend (String, List<ProductOptionSelection>, String?) -> Int?,
 ) {
-    var selected by remember(product.id, product.customizations, initialSelections) {
-        mutableStateOf(availableSelectionsForNewCartLine(product.customizations, initialSelections))
-    }
     var preparationNote by rememberSaveable(product.id, product.preparationNotesAllowed, initialPreparationNote) {
         mutableStateOf(initialPreparationNote.takeIf { product.preparationNotesAllowed }.orEmpty())
     }
@@ -96,7 +101,7 @@ internal fun ProductOptionsPanel(
                     singleChoice -> setOf(option.id)
                     else -> choices + option.id
                 }
-                selected = selected + (group.id to next)
+                onSelectOptions(selected + (group.id to next))
                 quote = null; confirmedPrice = null; failed = false
             }
             val unavailableOptionLabel = appText(Res.string.product_option_unavailable)
@@ -117,6 +122,9 @@ internal fun ProductOptionsPanel(
                             },
                         )
                     }
+                }
+                if (selectedColor != null && selectedColor.groupId == group.id && selectedColor.imageSource != null) {
+                    SelectedColorPhotoPreview(product, selectedColor, colorPhoto)
                 }
                 if (group.type == "MEASURE") Text(appText(Res.string.selling_portion_hint),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -222,5 +230,43 @@ internal fun ProductOptionsPanel(
                     finally { busy = false }
                 }
             })
+    }
+}
+
+@Composable
+private fun SelectedColorPhotoPreview(
+    product: SequoProduct,
+    color: ProductColorSelection,
+    photo: CatalogPhotoState,
+) {
+    var showPhoto by remember(color) { mutableStateOf(false) }
+    Surface(
+        onClick = { showPhoto = true },
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            Modifier.padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ProductPhotoPreview(
+                photo,
+                Modifier.size(72.dp).clip(MaterialTheme.shapes.small),
+                ContentScale.Crop,
+                product.name + ", " + color.name,
+                compact = true,
+            )
+            Text(
+                appText(Res.string.polish_view_photo),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Icon(Icons.Filled.ZoomIn, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
+        }
+    }
+    if (showPhoto) {
+        ProductPhotoActionDialog(product, onDismiss = { showPhoto = false }, source = color.imageSource, loadedPhoto = photo)
     }
 }
