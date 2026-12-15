@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -174,7 +175,14 @@ private fun ProductGallery(
             )
         }
         val otherPhotoPages = pages.indices.filterNot { it in colorOptionPages }
-        if (otherPhotoPages.size > 1) {
+        if (pages.size > 1 && otherPhotoPages == listOf(0)) {
+            TextButton(
+                onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+                enabled = pagerState.currentPage != 0,
+            ) {
+                Text(appText(Res.string.photo_gallery_view_cover))
+            }
+        } else if (otherPhotoPages.size > 1) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
