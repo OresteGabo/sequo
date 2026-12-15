@@ -1,6 +1,7 @@
 package dev.orestegabo.sequo.core.catalog
 
 import dev.orestegabo.sequo.core.network.NetworkConfig
+import dev.orestegabo.sequo.model.ProductOptionGroup
 import dev.orestegabo.sequo.model.SequoProduct
 import kotlin.time.Instant
 
@@ -18,11 +19,26 @@ internal data class ProductColorSelection(
     val imageSource: String?,
 )
 
-internal fun SequoProduct.selectedColor(selected: Map<String, Set<String>>): ProductColorSelection? {
+internal fun SequoProduct.selectedColor(selected: Map<String, Set<String>>): ProductColorSelection? =
+    selectedColor(id, customizations, selected)
+
+internal fun CartLine.thumbnailPhotoSource(catalogProduct: SequoProduct?): String? =
+    selectedColor(product.id, product.customizations, selections.associate { it.groupId to it.optionIds })?.imageSource
+        ?: (listOfNotNull(product.imageUrl) + product.imageUrls)
+            .asSequence()
+            .map(String::trim)
+            .firstOrNull { catalogPhotoRequestUrl(product.id, it) != null }
+        ?: catalogProduct?.catalogPhotoSources()?.firstOrNull()
+
+private fun selectedColor(
+    productId: String,
+    customizations: List<ProductOptionGroup>,
+    selected: Map<String, Set<String>>,
+): ProductColorSelection? {
     val colors = customizations.filter { it.type == "COLOR" }.mapNotNull { group ->
         val optionId = selected[group.id]?.singleOrNull() ?: return@mapNotNull null
         val option = group.options.singleOrNull { it.id == optionId && it.active } ?: return@mapNotNull null
-        val source = option.imageUrl?.trim()?.takeIf { catalogPhotoRequestUrl(id, it) != null }
+        val source = option.imageUrl?.trim()?.takeIf { catalogPhotoRequestUrl(productId, it) != null }
         ProductColorSelection(group.id, optionId, option.name, source)
     }
     return colors.firstOrNull { it.imageSource != null } ?: colors.firstOrNull()

@@ -69,10 +69,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.catalog.CartLine
-import dev.orestegabo.sequo.core.catalog.CartProduct
 import dev.orestegabo.sequo.core.catalog.catalogCameraVersion
-import dev.orestegabo.sequo.core.catalog.catalogPhotoRequestUrl
-import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
+import dev.orestegabo.sequo.core.catalog.thumbnailPhotoSource
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.logic.selectedProductOptionLabels
 import dev.orestegabo.sequo.logic.formatCfa
@@ -171,7 +169,7 @@ internal fun CartLineCard(
                     horizontalArrangement = Arrangement.spacedBy(11.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    CartLineThumbnail(line.product, listing?.product, savedForLater)
+                    CartLineThumbnail(line, listing?.product, savedForLater)
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -368,13 +366,9 @@ private fun CartSwipeAction(
 }
 
 @Composable
-private fun CartLineThumbnail(product: CartProduct, catalogProduct: SequoProduct?, savedForLater: Boolean) {
+private fun CartLineThumbnail(line: CartLine, catalogProduct: SequoProduct?, savedForLater: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val source = (listOfNotNull(product.imageUrl) + product.imageUrls)
-        .asSequence()
-        .map(String::trim)
-        .firstOrNull { catalogPhotoRequestUrl(product.id, it) != null }
-        ?: catalogProduct?.catalogPhotoSources()?.firstOrNull()
+    val source = line.thumbnailPhotoSource(catalogProduct)
     Box(
         modifier = Modifier.size(if (savedForLater) 68.dp else 80.dp)
             .clip(RoundedCornerShape(10.dp))
@@ -383,7 +377,7 @@ private fun CartLineThumbnail(product: CartProduct, catalogProduct: SequoProduct
     ) {
         if (source != null) {
             ProductPhotoPreview(
-                photo = rememberCatalogPhoto(product.id, source, catalogProduct?.catalogCameraVersion),
+                photo = rememberCatalogPhoto(line.product.id, source, catalogProduct?.catalogCameraVersion),
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
                 description = null,

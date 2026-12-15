@@ -62,6 +62,25 @@ class ProductSellingOptionsTest {
         )
     }
 
+    @Test fun cartThumbnailUsesTheSavedColorPhotoAndRetainsTheCoverForOlderOrUnavailableOptions() {
+        val cover = "https://fixtures.invalid/dress-front.jpg"
+        val coral = "https://fixtures.invalid/dress-coral.jpg"
+        val lilac = "https://fixtures.invalid/dress-lilac.jpg"
+        val line = Json.decodeFromString<CartLine>(
+            """{"id":"line","product":{"id":"dress","name":"Robe enfant","imageUrl":"$cover","customizations":[
+                {"id":"color","name":"Couleur","type":"COLOR","minChoices":1,"maxChoices":1,"options":[
+                    {"id":"coral","name":"Rose corail","active":true,"priceDeltaCfa":0,"imageUrl":"$coral"},
+                    {"id":"lilac","name":"Lilas","active":true,"priceDeltaCfa":0,"imageUrl":"$lilac"},
+                    {"id":"white","name":"Blanc","active":false,"priceDeltaCfa":0,"imageUrl":"$coral"}
+                ]}
+            ]},"quantity":1,"selections":[{"groupId":"color","optionIds":["lilac"]}],"lineTotalCfa":3150,"available":true}""",
+        )
+        assertEquals(lilac, line.thumbnailPhotoSource(null))
+        assertEquals(coral, line.copy(selections = listOf(ProductOptionSelection("color", setOf("coral")))).thumbnailPhotoSource(null))
+        assertEquals(cover, line.copy(selections = listOf(ProductOptionSelection("color", setOf("white")))).thumbnailPhotoSource(null))
+        assertEquals(cover, line.copy(product = line.product.copy(customizations = emptyList())).thumbnailPhotoSource(null))
+    }
+
     @Test fun configuredCartAndCheckoutUseStableIdsAndKeepThePaidSelectionSnapshot() = runBlocking {
         val selectionsJson = """[{"groupId":"pack","optionIds":["sack"]},{"groupId":"mass","optionIds":["half"]}]"""
         val selections = listOf(ProductOptionSelection("pack", setOf("sack")), ProductOptionSelection("mass", setOf("half")))
