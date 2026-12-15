@@ -62,6 +62,30 @@ class ProductSellingOptionsTest {
         )
     }
 
+    @Test fun colorPhotosSelectTheOrderVariantAndRetainTheSizeAndOtherColorGroup() {
+        val coral = ProductOption("coral", "Corail", 0, true, imageUrl = "https://fixtures.invalid/coral.jpg")
+        val indigo = ProductOption("indigo", "Indigo", 200, true, imageUrl = "https://fixtures.invalid/indigo.jpg")
+        val black = ProductOption("black", "Noir", 0, false)
+        val fabric = ProductOptionGroup("fabric", "Tissu", 1, 1, listOf(coral, indigo, black), type = "COLOR")
+        val trim = ProductOptionGroup("trim", "Bordure", 1, 1, listOf(
+            ProductOption("sand", "Sable", 0, true),
+        ), type = "COLOR")
+        val product = SequoProduct("shirt", name = "T-shirt essentiel", detail = "", priceCfa = 4500,
+            label = "", optionHint = "", customizations = listOf(size, fabric, trim))
+        assertEquals(listOf(fabric), product.imageColorGroups())
+        assertNull(product.colorPhotoSource(black))
+
+        val initial = mapOf(size.id to setOf("40"), trim.id to setOf("sand"))
+        val coralSelected = fabric.selectColor(coral.id, initial)
+        val indigoSelected = fabric.selectColor(indigo.id, coralSelected)
+        assertEquals(initial + (fabric.id to setOf(indigo.id)), indigoSelected)
+        assertTrue(productSelectionsComplete(product.customizations, indigoSelected))
+        assertEquals(indigo.imageUrl, product.selectedColor(indigoSelected)?.imageSource)
+        assertEquals(indigoSelected, fabric.selectColor(indigo.id, indigoSelected))
+        assertEquals(indigoSelected, fabric.selectColor(black.id, indigoSelected))
+        assertEquals(indigoSelected, fabric.selectColor("sand", indigoSelected))
+    }
+
     @Test fun cartThumbnailUsesTheSavedColorPhotoAndRetainsTheCoverForOlderOrUnavailableOptions() {
         val cover = "https://fixtures.invalid/dress-front.jpg"
         val coral = "https://fixtures.invalid/dress-coral.jpg"

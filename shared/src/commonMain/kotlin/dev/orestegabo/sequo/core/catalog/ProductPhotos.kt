@@ -1,6 +1,7 @@
 package dev.orestegabo.sequo.core.catalog
 
 import dev.orestegabo.sequo.core.network.NetworkConfig
+import dev.orestegabo.sequo.model.ProductOption
 import dev.orestegabo.sequo.model.ProductOptionGroup
 import dev.orestegabo.sequo.model.SequoProduct
 import kotlin.time.Instant
@@ -30,6 +31,25 @@ internal fun CartLine.thumbnailPhotoSource(catalogProduct: SequoProduct?): Strin
             .firstOrNull { catalogPhotoRequestUrl(product.id, it) != null }
         ?: catalogProduct?.catalogPhotoSources()?.firstOrNull()
 
+internal fun SequoProduct.imageColorGroups(): List<ProductOptionGroup> =
+    customizations.filter { group ->
+        group.type == "COLOR" && group.maxChoices == 1 && group.options.any { colorPhotoSource(it) != null }
+    }
+
+internal fun SequoProduct.colorPhotoSource(option: ProductOption): String? = colorPhotoSource(id, option)
+
+internal fun ProductOptionGroup.selectColor(
+    optionId: String,
+    selected: Map<String, Set<String>>,
+): Map<String, Set<String>> {
+    if (type != "COLOR" || maxChoices != 1 || options.none { it.id == optionId && it.active }) return selected
+    val optionIds = if (minChoices == 0 && optionId in selected[id].orEmpty()) emptySet() else setOf(optionId)
+    return selected + (id to optionIds)
+}
+
+private fun colorPhotoSource(productId: String, option: ProductOption): String? =
+    option.imageUrl?.trim()?.takeIf { catalogPhotoRequestUrl(productId, it) != null }
+
 private fun selectedColor(
     productId: String,
     customizations: List<ProductOptionGroup>,
@@ -38,8 +58,7 @@ private fun selectedColor(
     val colors = customizations.filter { it.type == "COLOR" }.mapNotNull { group ->
         val optionId = selected[group.id]?.singleOrNull() ?: return@mapNotNull null
         val option = group.options.singleOrNull { it.id == optionId && it.active } ?: return@mapNotNull null
-        val source = option.imageUrl?.trim()?.takeIf { catalogPhotoRequestUrl(productId, it) != null }
-        ProductColorSelection(group.id, optionId, option.name, source)
+        ProductColorSelection(group.id, optionId, option.name, colorPhotoSource(productId, option))
     }
     return colors.firstOrNull { it.imageSource != null } ?: colors.firstOrNull()
 }
