@@ -383,10 +383,10 @@
     <string name="catalog_product_reference">Product reference · {reference}</string>
     <string name="catalog_verified_photo">Photo verified by Sequo</string>
     <string name="catalog_shop_scheduled_only">Closed now · Scheduled delivery available</string>
-    <string name="catalog_product_requires_open">Order this item when the shop opens.</string>
+    <string name="catalog_product_requires_open">Shop closed. Order when it reopens.</string>
     <string name="catalog_product_scheduled_only">Scheduled delivery only</string>
     <string name="catalog_product_express_only">Express delivery only</string>
-    <string name="catalog_product_express_unavailable">Express delivery is unavailable for this item.</string>
+    <string name="catalog_product_express_unavailable">Ordering is temporarily unavailable for this item.</string>
     <string name="catalog_product_checking">Checking availability…</string>
     <string name="catalog_product_sold_out">Sold out</string>
     <string name="catalog_product_unavailable">This offer is no longer available.</string>

@@ -309,13 +309,17 @@ private fun MarketStorefrontInfo(shop: SequoShop, french: Boolean, modifier: Mod
     }
 }
 
+private val ClosedShopStatuses = setOf("closed", "closed now", "fermé", "ferme")
+
 @Composable
 internal fun marketShopOrdersLabel(shop: SequoShop): String? {
     if (shop.scheduledDeliveryOnly) return appText(Res.string.catalog_shop_scheduled_only)
     val french = LocalAppLanguage.current == AppLanguage.French
     val status = shop.openStatus?.trim()?.takeIf(String::isNotEmpty)
     return when (shop.canAcceptOrders) {
-        false -> appText(Res.string.catalog_shop_not_accepting_orders)
+        false -> if (status != null && status.lowercase() in ClosedShopStatuses) {
+            marketAvailability(status, french)
+        } else appText(Res.string.catalog_shop_not_accepting_orders)
         true -> status?.takeIf { shop.copy(canAcceptOrders = null).marketShopIsOpen() }
             ?.let { marketAvailability(it, french) } ?: appText(Res.string.market_open_now)
         null -> status?.let { marketAvailability(it, french) }
@@ -327,7 +331,7 @@ internal fun marketAvailability(status: String, french: Boolean): String {
     return when {
         normalized in setOf("open", "open now", "ouvert", "ouvert maintenant") ->
             if (french) "Ouvert" else "Open now"
-        normalized in setOf("closed", "closed now", "fermé", "ferme") -> if (french) "Fermé" else "Closed"
+        normalized in ClosedShopStatuses -> if (french) "Fermé" else "Closed"
         normalized.startsWith("open until ") && french -> "Ouvert jusqu’à ${status.drop(11)}"
         normalized.startsWith("opens at ") && french -> "Ouvre à ${status.drop(9)}"
         normalized == "closing soon" && french -> "Ferme bientôt"

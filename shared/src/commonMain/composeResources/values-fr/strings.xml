@@ -383,10 +383,10 @@
     <string name="catalog_product_reference">Référence produit · {reference}</string>
     <string name="catalog_verified_photo">Photo vérifiée par Sequo</string>
     <string name="catalog_shop_scheduled_only">Fermée · Livraison programmée possible</string>
-    <string name="catalog_product_requires_open">Cet article peut être commandé aux heures d’ouverture.</string>
+    <string name="catalog_product_requires_open">Boutique fermée. Commandez à la réouverture.</string>
     <string name="catalog_product_scheduled_only">Livraison programmée uniquement</string>
     <string name="catalog_product_express_only">Livraison express uniquement</string>
-    <string name="catalog_product_express_unavailable">La livraison express est indisponible pour cet article.</string>
+    <string name="catalog_product_express_unavailable">Cet article ne peut pas être commandé pour le moment.</string>
     <string name="catalog_product_checking">Vérification de la disponibilité…</string>
     <string name="catalog_product_sold_out">Rupture de stock</string>
     <string name="catalog_product_unavailable">Cette offre n’est plus disponible.</string>
