@@ -141,6 +141,7 @@ private data class MerchantStorefrontResponse(
     val coverUrl: String? = null,
     val publicReference: String? = null,
     val canAcceptOrders: Boolean? = null,
+    val scheduledDeliveryOnly: Boolean = false,
 )
 
 @Serializable
@@ -165,6 +166,7 @@ private data class CatalogProductResponse(
     val outOfStock: Boolean = false,
     val publicReference: String? = null,
     val canAcceptOrders: Boolean? = null,
+    val orderingMode: String? = null,
 )
 
 @Serializable
@@ -241,6 +243,7 @@ private fun MerchantStorefrontResponse.toShop(): SequoShop =
         coverUrl = coverUrl?.takeIf(String::isNotBlank),
         publicReference = publicReference.normalizedReference(PublicReferenceKind.MERCHANT),
         canAcceptOrders = canAcceptOrders,
+        scheduledDeliveryOnly = scheduledDeliveryOnly,
     )
 
 private fun CatalogProductResponse.toProduct(): SequoProduct =
@@ -267,6 +270,7 @@ private fun CatalogProductResponse.toProduct(): SequoProduct =
         publicReference = publicReference.normalizedReference(PublicReferenceKind.PRODUCT),
         categoryKey = category?.takeIf(String::isNotBlank),
         canAcceptOrders = canAcceptOrders,
+        orderingMode = orderingMode,
     )
 
 private fun matchesRequestedOffer(requested: String, id: String?, reference: String?): Boolean =

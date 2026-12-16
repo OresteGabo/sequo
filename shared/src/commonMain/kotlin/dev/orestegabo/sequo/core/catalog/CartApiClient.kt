@@ -28,10 +28,26 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
-internal class MerchantNotAcceptingOrders(cause: SequoApiException) : Exception(cause)
+internal class MerchantNotAcceptingOrders(
+    cause: SequoApiException,
+    val cartItemIds: List<String> = emptyList(),
+) : Exception(cause)
+
+internal class DeliveryOptionUnavailable(cause: SequoApiException) : Exception(cause)
+
+internal class DeliveryModeRequired(
+    cause: SequoApiException,
+    val unavailableModes: List<DeliveryModeRestriction>,
+) : Exception(cause)
 
 @Serializable
-private data class CartQuoteRejection(val code: String)
+private data class CartQuoteRejection(val code: String, val details: CartQuoteRejectionDetails? = null)
+
+@Serializable
+private data class CartQuoteRejectionDetails(
+    val cartItemIds: List<String> = emptyList(),
+    val unavailableDeliveryModes: List<DeliveryModeRestriction> = emptyList(),
+)
 
 internal class CartApiClient(private val client: HttpClient = createSequoHttpClient()) {
     suspend fun cart(token: String): CartSnapshot = client.get("/api/cart") { bearerAuth(token) }.body()
@@ -91,11 +107,15 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
             if (redeemLoyaltyPoints) parameter("redeemLoyaltyPoints", true)
         }.body<CartQuote>().copy(redeemLoyaltyPoints = redeemLoyaltyPoints)
     } catch (error: SequoApiException) {
-        val code = error.responseBody?.let { body ->
-            runCatching { defaultNetworkJson.decodeFromString<CartQuoteRejection>(body).code }.getOrNull()
+        val rejection = error.responseBody?.let { body ->
+            runCatching { defaultNetworkJson.decodeFromString<CartQuoteRejection>(body) }.getOrNull()
         }
-        if (error.statusCode == 400 && code == "merchant_not_accepting_orders") throw MerchantNotAcceptingOrders(error)
-        throw error
+        throw when (rejection?.code.takeIf { error.statusCode == 400 }) {
+            "merchant_not_accepting_orders" -> MerchantNotAcceptingOrders(error, rejection?.details?.cartItemIds.orEmpty())
+            "delivery_option_unavailable" -> DeliveryOptionUnavailable(error)
+            "delivery_mode_required" -> DeliveryModeRequired(error, rejection?.details?.unavailableDeliveryModes.orEmpty())
+            else -> error
+        }
     }
 
     suspend fun loyalty(token: String): LoyaltyBalance? = try {
@@ -346,6 +366,7 @@ internal data class CartQuote(
     val fulfillmentMode: String = "HOME",
     val deliveryOption: DeliveryModeOffer? = null,
     val availableDeliveryModes: List<DeliveryModeOffer> = emptyList(),
+    val unavailableDeliveryModes: List<DeliveryModeRestriction> = emptyList(),
     val deliveryBaseFeeCfa: Int? = null,
     val subscriptionDiscountCfa: Int = 0,
     val loyaltyDiscountCfa: Int = 0,
@@ -405,6 +426,7 @@ internal data class CustomerOrderDetails(
     val timeline: List<CustomerOrderTimelineEvent> = emptyList(),
     val orderUnderReview: Boolean? = null,
     val refundStatus: String? = null,
+    val returnState: String? = null,
 )
 
 @Serializable
@@ -477,6 +499,7 @@ internal data class OrderedProduct(
     val preparationNote: String? = null,
     val sellerId: String? = null,
     val sellerName: String? = null,
+    val productId: String? = null,
 )
 
 
@@ -499,6 +522,13 @@ internal data class CustomerRelayPickup(val parcelId: String, val relayPointId: 
 @Serializable
 internal data class DeliveryModeOffer(val id: String, val missionMode: String, val etaMinMinutes: Int,
     val etaMaxMinutes: Int, val zoneId: String, val deliveryFeeCfa: Int, val scheduledPricing: ScheduledDeliveryPricing? = null)
+
+@Serializable
+internal data class DeliveryModeRestriction(
+    val id: String,
+    val reason: String,
+    val cartItemIds: List<String> = emptyList(),
+)
 
 @Serializable
 internal data class ScheduledDeliveryPricing(val distanceFeeCfa: Int, val weightFeeCfa: Int,

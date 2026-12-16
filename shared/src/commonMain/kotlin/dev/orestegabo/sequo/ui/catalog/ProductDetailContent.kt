@@ -85,6 +85,8 @@ internal fun ProductDetailContent(
             loaded.outOfStock -> ProductDetailAvailability.SoldOut
             loaded.requiredChoicesUnavailable -> ProductDetailAvailability.OptionsUnavailable
             loaded.canAcceptOrders == false && !loaded.hasKnownPrice -> ProductDetailAvailability.PriceUnavailable
+            loaded.orderingMode == "REQUIRES_OPEN_STORE" -> ProductDetailAvailability.RequiresOpenStore
+            loaded.orderingMode == "EXPRESS_ONLY" && loaded.canAcceptOrders == false -> ProductDetailAvailability.ExpressUnavailable
             loaded.canAcceptOrders == false -> ProductDetailAvailability.OrdersPaused
             else -> ProductDetailAvailability.Available
         }
@@ -190,7 +192,7 @@ internal fun ProductDetailContent(
 }
 
 private enum class ProductDetailAvailability {
-    Checking, Available, SoldOut, Unavailable, OptionsUnavailable, OptionsChanged, OrdersPaused, PriceUnavailable, Failed,
+    Checking, Available, SoldOut, Unavailable, OptionsUnavailable, OptionsChanged, OrdersPaused, RequiresOpenStore, ExpressUnavailable, PriceUnavailable, Failed,
 }
 
 @Composable
@@ -199,11 +201,20 @@ internal fun ProductAvailabilityLabel(product: SequoProduct, onDark: Boolean = f
         product.outOfStock -> Res.string.catalog_product_sold_out
         product.requiredChoicesUnavailable -> Res.string.food_required_options_unavailable
         product.canAcceptOrders == false && !product.hasKnownPrice -> Res.string.home_price_unavailable
+        product.orderingMode == "REQUIRES_OPEN_STORE" -> Res.string.catalog_product_requires_open
+        product.orderingMode == "EXPRESS_ONLY" && product.canAcceptOrders == false -> Res.string.catalog_product_express_unavailable
         product.canAcceptOrders == false -> Res.string.catalog_shop_not_accepting_orders
+        product.orderingMode == "SCHEDULED_ONLY" -> Res.string.catalog_product_scheduled_only
+        product.orderingMode == "EXPRESS_ONLY" -> Res.string.catalog_product_express_only
         else -> return
     }
     Text(appText(label), style = MaterialTheme.typography.labelMedium,
-        color = if (onDark) Color.White else MaterialTheme.colorScheme.error)
+        color = when {
+            onDark -> Color.White
+            product.availableForPurchase -> MaterialTheme.colorScheme.onSurfaceVariant
+            else -> MaterialTheme.colorScheme.error
+        },
+    )
 }
 
 @Composable
@@ -219,6 +230,8 @@ private fun ProductAvailabilityNotice(
         ProductDetailAvailability.OptionsUnavailable -> Res.string.food_required_options_unavailable
         ProductDetailAvailability.OptionsChanged -> Res.string.catalog_product_options_changed
         ProductDetailAvailability.OrdersPaused -> Res.string.catalog_shop_not_accepting_orders
+        ProductDetailAvailability.RequiresOpenStore -> Res.string.catalog_product_requires_open
+        ProductDetailAvailability.ExpressUnavailable -> Res.string.catalog_product_express_unavailable
         ProductDetailAvailability.PriceUnavailable -> Res.string.home_price_unavailable
         ProductDetailAvailability.Failed -> Res.string.catalog_product_check_failed
         ProductDetailAvailability.Available -> return

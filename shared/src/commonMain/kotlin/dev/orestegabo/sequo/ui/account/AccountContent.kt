@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -30,11 +31,12 @@ import dev.orestegabo.sequo.feature.settings.*
 import dev.orestegabo.sequo.feature.legal.LegalInitialTab
 import dev.orestegabo.sequo.logic.*
 import dev.orestegabo.sequo.ui.components.*
+import dev.orestegabo.sequo.ui.orders.OrderHistoryTab
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import sequo.shared.generated.resources.*
 
-private enum class AccountDetail { Profile, Addresses, Benefits, About, Data, Delete }
+private enum class AccountDetail { Profile, Addresses, Benefits, Feedback, About, Data, Delete }
 private const val MaxDisplayEmailLength = 254
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,10 +63,18 @@ internal fun AccountContent(
     exportPreferences: Map<String, String>,
     pendingAdminLoginRequestCount: Int?,
     onAdminLoginRequestsClick: () -> Unit,
+    onOpenOrderTab: (OrderHistoryTab) -> Unit,
 ) {
     var detail by remember(currentUser?.id, isGuest) { mutableStateOf<AccountDetail?>(null) }
     var deletionSubmitting by remember(currentUser?.id) { mutableStateOf(false) }
     var emailSubmitting by remember(currentUser?.id) { mutableStateOf(false) }
+    var supportLinkFailed by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+    val reportSubject = appText(Res.string.settings_report_problem)
+    fun openSupportLink(primary: String, fallback: String? = null) {
+        supportLinkFailed = runCatching { uriHandler.openUri(primary) }.isFailure &&
+            (fallback == null || runCatching { uriHandler.openUri(fallback) }.isFailure)
+    }
     val sheetSubmitting = deletionSubmitting || emailSubmitting
     val name = currentUser?.displayName?.trim() ?: appText(Res.string.account_customer)
     val profileProvider = AccountProfileProvider.fromBackend(currentUser?.provider)
@@ -77,6 +87,35 @@ internal fun AccountContent(
             provider = profileProvider,
             onOpenProfile = { detail = AccountDetail.Profile },
         )
+    }
+    if (!isGuest && currentUser != null) SettingsGroup(appText(Res.string.settings_orders)) {
+        SettingsRow(Icons.Filled.History, appText(Res.string.settings_order_history),
+            onClick = { onOpenOrderTab(OrderHistoryTab.Past) })
+        SettingsDivider()
+        SettingsRow(Icons.Filled.LocalShipping, appText(Res.string.settings_active_orders),
+            onClick = { onOpenOrderTab(OrderHistoryTab.Active) })
+        SettingsDivider()
+        SettingsRow(Icons.AutoMirrored.Filled.AssignmentReturn, appText(Res.string.settings_order_returns),
+            onClick = { onOpenOrderTab(OrderHistoryTab.Returns) })
+        SettingsDivider()
+        SettingsRow(Icons.Filled.Star, appText(Res.string.settings_feedback),
+            onClick = { detail = AccountDetail.Feedback })
+    }
+    SettingsGroup(appText(Res.string.settings_support)) {
+        SettingsRow(Icons.AutoMirrored.Filled.HelpOutline, appText(Res.string.settings_faq),
+            onClick = { openSupportLink(sequoHelpUrl(language)) })
+        SettingsDivider()
+        SettingsRow(Icons.Filled.SupportAgent, appText(Res.string.settings_contact_support),
+            onClick = { openSupportLink(sequoContactUrl(language)) })
+        SettingsDivider()
+        SettingsRow(Icons.Filled.Flag, appText(Res.string.settings_report_problem),
+            onClick = { openSupportLink(sequoReportDraftUrl(reportSubject), sequoContactUrl(language)) })
+        if (supportLinkFailed) {
+            Text(appText(Res.string.settings_support_link_failed),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
     }
     AppPreferencesCard(language, onLanguageChange, themePreference, onThemePreferenceChange)
     if (!isGuest) SettingsGroup(appText(Res.string.settings_your_account)) {
@@ -145,6 +184,7 @@ internal fun AccountContent(
                         AccountDetail.Profile -> Res.string.settings_profile
                         AccountDetail.Addresses -> Res.string.account_saved_places
                         AccountDetail.Benefits -> Res.string.benefits_title
+                        AccountDetail.Feedback -> Res.string.settings_feedback
                         AccountDetail.About -> Res.string.settings_about
                         AccountDetail.Data -> Res.string.settings_download_data
                         AccountDetail.Delete -> Res.string.settings_delete_account
@@ -173,6 +213,9 @@ internal fun AccountContent(
                     AccountDetail.Benefits -> {
                         LoyaltyAndReferralCard(currentUser?.id, loadLoyalty, loadReferralCode, claimReferral)
                         DeliveryBenefitsCard(currentUser?.id, loadBenefits)
+                    }
+                    AccountDetail.Feedback -> key(currentUser?.id) {
+                        CustomerFeedbackContent(accountAccessToken)
                     }
                     AccountDetail.About -> AboutSequoContent(onOpenLegal)
                     AccountDetail.Data, AccountDetail.Delete -> key(currentUser?.id, page) {

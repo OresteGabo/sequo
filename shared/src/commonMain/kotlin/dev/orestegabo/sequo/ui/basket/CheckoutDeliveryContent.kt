@@ -19,8 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AddLocationAlt
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,16 +49,20 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
 import dev.orestegabo.sequo.core.catalog.CartLine
+import dev.orestegabo.sequo.core.catalog.CartQuote
 import dev.orestegabo.sequo.core.catalog.DeliveryAddressInput
 import dev.orestegabo.sequo.core.catalog.DeliveryModeOffer
+import dev.orestegabo.sequo.core.catalog.DeliveryModeRestriction
 import dev.orestegabo.sequo.core.catalog.RelayDestination
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.logic.selectedProductOptionLabels
 import dev.orestegabo.sequo.logic.formatCfa
 import dev.orestegabo.sequo.ui.components.SequoCard
+import org.jetbrains.compose.resources.StringResource
 import sequo.shared.generated.resources.*
 
 @Composable
@@ -66,9 +74,11 @@ internal fun CheckoutDeliveryContent(
     relayPoints: List<RelayDestination>?,
     relaysFailed: Boolean,
     relayPointId: String?,
-    modes: List<DeliveryModeOffer>,
+    deliveryChoices: CartQuote?,
+    incompatibleModes: List<DeliveryModeRestriction>?,
+    blockedArticles: List<CartLine>,
     selectedModeId: String?,
-    quoteAvailable: Boolean,
+    deliveryModeChanged: Boolean,
     activeLines: List<CartLine>,
     splitPending: Boolean,
     splitFailed: Boolean,
@@ -77,6 +87,7 @@ internal fun CheckoutDeliveryContent(
     onAddressSelected: (String) -> Unit,
     onRelaySelected: (String) -> Unit,
     onModeSelected: (String) -> Unit,
+    onReviewCart: () -> Unit,
     onSplitForPickup: () -> Unit,
     onSplitForHomeDelivery: () -> Unit,
     saveAddress: suspend (String?, DeliveryAddressInput) -> SavedDeliveryAddress,
@@ -120,9 +131,19 @@ internal fun CheckoutDeliveryContent(
                 enabled = enabled,
                 onSplitForPickup = onSplitForPickup,
                 onSplitForHomeDelivery = onSplitForHomeDelivery,
+                onChooseHomeDelivery = { onFulfillmentChanged(false) },
             )
         } else {
-            CheckoutDeliveryPanel(appText(Res.string.basket_delivery_relay)) {
+            var showAllRelays by remember { mutableStateOf(false) }
+            val selectedRelay = relayPoints?.firstOrNull { it.id == relayPointId }
+            CheckoutDeliveryPanel(
+                title = appText(Res.string.basket_delivery_relay),
+                headerAction = {
+                    if (selectedRelay != null && relayPoints.orEmpty().size > 1) {
+                        DeliveryDestinationToggle(showAllRelays, enabled) { showAllRelays = !showAllRelays }
+                    }
+                },
+            ) {
                 when {
                     relaysFailed -> CheckoutDeliveryDetail(appText(Res.string.cart_load_failed), error = true)
                     relayPoints == null -> CheckoutDeliveryDetail(appText(Res.string.cart_loading))
@@ -131,14 +152,18 @@ internal fun CheckoutDeliveryContent(
                         if (relayPoints.none { it.id == relayPointId }) {
                             CheckoutDeliveryDetail(appText(Res.string.cart_choose_relay))
                         }
-                        for (relay in relayPoints) {
+                        val shownRelays = if (!showAllRelays && selectedRelay != null) listOf(selectedRelay) else relayPoints
+                        for (relay in shownRelays) {
                             CheckoutDeliveryChoice(
                                 title = relay.name,
                                 detail = listOfNotNull(relay.neighborhood, relay.city, relay.landmark)
                                     .filter { it.isNotBlank() }.joinToString(", "),
                                 selected = relay.id == relayPointId,
                                 enabled = enabled,
-                                onClick = { onRelaySelected(relay.id) },
+                                onClick = {
+                                    onRelaySelected(relay.id)
+                                    showAllRelays = false
+                                },
                             )
                         }
                     }
@@ -148,13 +173,23 @@ internal fun CheckoutDeliveryContent(
     } else {
         var addressEditorOpen by remember { mutableStateOf(false) }
         var editingAddress by remember { mutableStateOf<SavedDeliveryAddress?>(null) }
-        CheckoutDeliveryPanel(appText(Res.string.cart_your_address)) {
+        var showAllAddresses by remember { mutableStateOf(false) }
+        val selectedAddress = addresses?.firstOrNull { it.id == addressId }
+        CheckoutDeliveryPanel(
+            title = appText(Res.string.cart_your_address),
+            headerAction = {
+                if (selectedAddress != null) {
+                    DeliveryDestinationToggle(showAllAddresses, enabled) { showAllAddresses = !showAllAddresses }
+                }
+            },
+        ) {
             when {
                 addressesFailed -> CheckoutDeliveryDetail(appText(Res.string.cart_load_failed), error = true)
                 addresses == null -> CheckoutDeliveryDetail(appText(Res.string.cart_loading))
                 addresses.isEmpty() -> CheckoutDeliveryDetail(appText(Res.string.cart_no_addresses))
                 else -> Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (address in addresses) {
+                    val shownAddresses = if (!showAllAddresses && selectedAddress != null) listOf(selectedAddress) else addresses
+                    for (address in shownAddresses) {
                         val detail = listOfNotNull(address.streetHint, address.area, address.city)
                             .filter { it.isNotBlank() }.joinToString(", ")
                         CheckoutDeliveryChoice(
@@ -162,7 +197,10 @@ internal fun CheckoutDeliveryContent(
                             detail = detail,
                             selected = address.id == addressId,
                             enabled = enabled,
-                            onClick = { onAddressSelected(address.id) },
+                            onClick = {
+                                onAddressSelected(address.id)
+                                showAllAddresses = false
+                            },
                             trailingAction = {
                                 IconButton(
                                     enabled = enabled,
@@ -182,21 +220,23 @@ internal fun CheckoutDeliveryContent(
                     }
                 }
             }
-            OutlinedButton(
-                onClick = {
-                    editingAddress = null
-                    addressEditorOpen = true
-                },
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            if (selectedAddress == null || showAllAddresses) {
+                OutlinedButton(
+                    onClick = {
+                        editingAddress = null
+                        addressEditorOpen = true
+                    },
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
                 ) {
-                    Icon(Icons.Outlined.AddLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(appText(Res.string.cart_add_address))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Outlined.AddLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(appText(Res.string.cart_add_address))
+                    }
                 }
             }
         }
@@ -205,31 +245,167 @@ internal fun CheckoutDeliveryContent(
             DeliveryAddressEditor(editingAddress, onDismiss = { addressEditorOpen = false }) { id, request ->
                 val saved = saveAddress(id, request)
                 onAddressSaved(saved)
+                showAllAddresses = false
                 addressEditorOpen = false
             }
         }
     }
 
-    if (!showRelayEligibility && (modes.isNotEmpty() || quoteAvailable)) {
+    if (blockedArticles.isNotEmpty()) {
+        CheckoutDeliveryPanel(appText(Res.string.cart_merchant_not_accepting_orders)) {
+            for (line in blockedArticles) CheckoutRestrictedItem(line)
+            TextButton(onClick = onReviewCart, enabled = enabled) {
+                Text(appText(Res.string.checkout_delivery_review_cart))
+            }
+        }
+    }
+
+    if (!showRelayEligibility && (deliveryChoices != null || deliveryModeChanged || incompatibleModes != null)) {
         CheckoutDeliveryPanel(appText(Res.string.delivery_mode_title)) {
-            if (modes.isNotEmpty()) {
+            if (deliveryModeChanged) {
+                CheckoutDeliveryDetail(
+                    appText(Res.string.checkout_delivery_mode_changed),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (incompatibleModes != null) {
+                CheckoutDeliveryDetail(
+                    appText(Res.string.checkout_delivery_no_compatible_mode),
+                    error = true,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (deliveryChoices != null || !incompatibleModes.isNullOrEmpty()) {
+                val offers = deliveryChoices?.availableDeliveryModes.orEmpty().associateBy { it.id }
+                val restrictions = (incompatibleModes ?: deliveryChoices?.unavailableDeliveryModes.orEmpty()).associateBy { it.id }
+                if (incompatibleModes == null && offers.isEmpty()) {
+                    CheckoutDeliveryDetail(appText(Res.string.delivery_eta_unavailable))
+                }
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (mode in modes) {
-                        CheckoutDeliveryChoice(
-                            title = appText(deliveryModeName(mode.id)),
-                            detail = "${mode.etaMinMinutes}–${mode.etaMaxMinutes} min · ${formatCfa(mode.deliveryFeeCfa)}",
-                            selected = mode.id == selectedModeId,
+                    for (id in listOf("EXPRESS", "CLASSIC", "DEFERRED")) {
+                        val offer = offers[id]
+                        val restriction = restrictions[id]
+                        if (id == "CLASSIC" && offer == null && restriction == null) continue
+                        CheckoutDeliveryModeChoice(
+                            id = id,
+                            offer = offer,
+                            reason = when (restriction?.reason) {
+                                "MISSING_ITEM_WEIGHT" -> Res.string.checkout_delivery_missing_item_weight
+                                "STORE_CLOSED" -> Res.string.checkout_delivery_store_closed
+                                "ITEMS_NOT_SUPPORTED" -> Res.string.checkout_delivery_items_express_only
+                                else -> Res.string.checkout_delivery_mode_not_offered
+                            },
+                            blockingLines = activeLines.filter { it.id in restriction?.cartItemIds.orEmpty() },
+                            selected = offer != null && id == selectedModeId,
                             enabled = enabled,
-                            onClick = { onModeSelected(mode.id) },
+                            onClick = { onModeSelected(id) },
+                            onReviewCart = onReviewCart.takeIf { incompatibleModes == null },
                         )
                     }
                 }
-            } else {
-                CheckoutDeliveryDetail(appText(Res.string.delivery_eta_unavailable))
+            }
+            if (incompatibleModes != null) {
+                TextButton(onClick = onReviewCart, enabled = enabled) {
+                    Text(appText(Res.string.checkout_delivery_review_cart))
+                }
             }
         }
     }
 }
+
+@Composable
+private fun CheckoutDeliveryModeChoice(
+    id: String,
+    offer: DeliveryModeOffer?,
+    reason: StringResource,
+    blockingLines: List<CartLine>,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onReviewCart: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    val modifier = Modifier.fillMaxWidth()
+    Surface(
+        modifier = if (offer == null) modifier else modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    modifier = Modifier.size(36.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) colors.primary else colors.surfaceContainerHighest,
+                    contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(deliveryModeIcon(id), contentDescription = null, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            appText(deliveryModeName(id)),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            if (offer == null) appText(Res.string.checkout_delivery_mode_unavailable) else formatCfa(offer.deliveryFeeCfa),
+                            style = MaterialTheme.typography.labelLarge,
+                            textAlign = TextAlign.End,
+                            color = if (offer == null) colors.onSurfaceVariant else colors.primary,
+                        )
+                    }
+                    if (offer != null) CheckoutDeliveryDetail(checkoutDeliveryEstimate(offer))
+                }
+                if (offer != null) RadioButton(selected = selected, onClick = null, enabled = enabled)
+            }
+            if (offer == null) {
+                CheckoutDeliveryDetail(appText(reason))
+                for (line in blockingLines) CheckoutRestrictedItem(line)
+                if (blockingLines.isNotEmpty() && onReviewCart != null) {
+                    TextButton(onClick = onReviewCart, enabled = enabled) {
+                        Text(appText(Res.string.checkout_delivery_review_cart))
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun deliveryModeIcon(id: String): ImageVector = when (id) {
+    "EXPRESS" -> Icons.Outlined.Bolt
+    "DEFERRED" -> Icons.Outlined.CalendarMonth
+    else -> Icons.Outlined.LocalShipping
+}
+
+@Composable
+internal fun checkoutDeliveryEstimate(mode: DeliveryModeOffer): String {
+    val start = mode.etaMinMinutes
+    val end = mode.etaMaxMinutes
+    if (start <= 0 || end < start) return appText(Res.string.delivery_eta_unavailable)
+    val day = appText(Res.string.checkout_delivery_duration_day)
+    val duration = if (start == end) formatDeliveryDuration(start, day)
+    else "${formatDeliveryDuration(start, day)} – ${formatDeliveryDuration(end, day)}"
+    return appText(Res.string.checkout_delivery_estimate).replace("%1\$s", duration)
+}
+
+private fun formatDeliveryDuration(minutes: Int, day: String): String = buildList {
+    val days = minutes / 1440
+    val hours = (minutes % 1440) / 60
+    val remainingMinutes = minutes % 60
+    if (days > 0) add("$days $day")
+    if (hours > 0) add("$hours h")
+    if (remainingMinutes > 0) add("$remainingMinutes min")
+}.joinToString(" ")
 
 @Composable
 private fun CheckoutRelayEligibility(
@@ -241,6 +417,7 @@ private fun CheckoutRelayEligibility(
     enabled: Boolean,
     onSplitForPickup: () -> Unit,
     onSplitForHomeDelivery: () -> Unit,
+    onChooseHomeDelivery: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
@@ -281,7 +458,7 @@ private fun CheckoutRelayEligibility(
                         "SENSITIVE" -> Res.string.cart_relay_reason_sensitive
                         else -> Res.string.cart_relay_reason_other
                     }
-                    CheckoutRelayEligibilityLine(line, appText(reason))
+                    CheckoutRestrictedItem(line, appText(reason))
                 }
             }
         }
@@ -295,11 +472,21 @@ private fun CheckoutRelayEligibility(
                         style = MaterialTheme.typography.titleSmall,
                         color = colors.error,
                     )
-                    for (line in unavailableLines) CheckoutRelayEligibilityLine(line)
+                    for (line in unavailableLines) CheckoutRestrictedItem(line)
                     CheckoutDeliveryDetail(appText(Res.string.cart_review_unavailable), error = true)
                 }
             }
-            eligibleQuantity == 0 -> CheckoutDeliveryDetail(appText(Res.string.cart_relay_no_eligible))
+            eligibleQuantity == 0 -> {
+                CheckoutDeliveryDetail(appText(Res.string.cart_relay_no_eligible))
+                OutlinedButton(
+                    onClick = onChooseHomeDelivery,
+                    enabled = enabled && !splitPending,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = shape,
+                ) {
+                    Text(appText(Res.string.basket_delivery_home))
+                }
+            }
             else -> {
                 CheckoutDeliveryDetail(appText(Res.string.cart_relay_split_detail))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -345,7 +532,7 @@ private fun CheckoutRelayEligibility(
 }
 
 @Composable
-private fun CheckoutRelayEligibilityLine(line: CartLine, reason: String? = null) {
+private fun CheckoutRestrictedItem(line: CartLine, reason: String? = null) {
     val options = selectedProductOptionLabels(line.product.customizations, line.selections).joinToString()
     val detail = listOfNotNull(options.takeIf(String::isNotBlank), reason).joinToString(" · ")
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -359,14 +546,32 @@ private fun CheckoutRelayEligibilityLine(line: CartLine, reason: String? = null)
 }
 
 @Composable
-private fun CheckoutDeliveryPanel(title: String, content: @Composable () -> Unit) {
+private fun DeliveryDestinationToggle(expanded: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled) {
+        Text(appText(if (expanded) Res.string.settings_close else Res.string.checkout_delivery_change_destination))
+    }
+}
+
+@Composable
+private fun CheckoutDeliveryPanel(
+    title: String,
+    headerAction: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     SequoCard {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() },
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                headerAction?.invoke()
+            }
             content()
         }
     }

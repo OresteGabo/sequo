@@ -263,7 +263,7 @@ internal fun ProductLine(
                     Text(product.optionHint.takeIf { it.isNotBlank() } ?: appCatalogText(productSubcategory(product)),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    if (!product.availableForPurchase) ProductAvailabilityLabel(product)
+                    ProductAvailabilityLabel(product)
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -287,12 +287,7 @@ internal fun ProductLine(
 
 @Composable
 internal fun ShopFacts(shop: SequoShop) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        shop.distanceKm?.let { ShopFact(Icons.Filled.NearMe, formatDistance(it)) }
-        shop.eta?.let { ShopFact(Icons.Filled.Schedule, appCatalogText(it)) }
-        shop.distanceKm?.let { ShopFact(Icons.Filled.LocalShipping, formatCfa(baseDelivery(it))) }
-    }
+    shop.distanceKm?.let { ShopFact(Icons.Filled.NearMe, formatDistance(it)) }
 }
 
 @Composable
@@ -353,7 +348,7 @@ internal fun CompactProductCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (!product.availableForPurchase) ProductAvailabilityLabel(product)
+                ProductAvailabilityLabel(product)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
