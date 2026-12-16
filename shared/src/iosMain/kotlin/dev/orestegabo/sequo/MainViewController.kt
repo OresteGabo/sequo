@@ -24,10 +24,12 @@ fun MainViewController(
     onHomeEntered: (AppLanguage) -> Unit = {},
     openNotificationsRequest: Int = 0,
 ) = ComposeUIViewController {
-    val ordersScreenshotMode = remember {
-        Platform.isDebugBinary && NSProcessInfo.processInfo.arguments.contains("--orders-screenshots")
-    }
-    CompositionLocalProvider(LocalOrdersScreenshotMode provides ordersScreenshotMode) {
+    val arguments = remember { NSProcessInfo.processInfo.arguments }
+    val refundPreview = Platform.isDebugBinary && arguments.contains("--refund-preview")
+    val ordersScreenshotMode = Platform.isDebugBinary && arguments.contains("--orders-screenshots")
+    if (refundPreview) {
+        RefundOrderPreview(if (arguments.contains("--refund-preview-fr")) AppLanguage.French else AppLanguage.English)
+    } else CompositionLocalProvider(LocalOrdersScreenshotMode provides ordersScreenshotMode) {
         App(
             onGoogleSignIn = {
                 suspendCancellableCoroutine { continuation ->
