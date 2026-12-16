@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -71,7 +70,6 @@ import sequo.shared.generated.resources.market_open_now
 internal fun MarketDiscoveryContent(
     featuredShops: List<SequoShop>,
     onBrowseShops: () -> Unit,
-    onSearch: () -> Unit,
     onShopSelected: (SequoShop) -> Unit,
     modifier: Modifier = Modifier,
     categoryContent: @Composable () -> Unit = {},
@@ -85,7 +83,7 @@ internal fun MarketDiscoveryContent(
     }
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        MarketDiscoveryHero(heroPhotos, french, onBrowseShops, onSearch)
+        MarketDiscoveryHero(heroPhotos, french, onBrowseShops)
         categoryContent()
         if (featuredShops.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -114,13 +112,11 @@ internal fun MarketDiscoveryContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MarketDiscoveryHero(
     photos: List<SequoProduct>,
     french: Boolean,
     onBrowseShops: () -> Unit,
-    onSearch: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val warmGreen = lerp(colors.surface, colors.primaryContainer, .68f)
@@ -160,20 +156,10 @@ private fun MarketDiscoveryHero(
                     }
                     if (showCollage) MarketHeroCollage(photos)
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Button(onClick = onBrowseShops, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (french) "Voir les boutiques" else "Browse shops")
-                        Spacer(Modifier.width(6.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp))
-                    }
-                    TextButton(onClick = onSearch, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Filled.Search, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (french) "Rechercher" else "Search")
-                    }
+                Button(onClick = onBrowseShops, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (french) "Voir les boutiques" else "Browse shops")
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp))
                 }
             }
         }

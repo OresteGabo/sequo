@@ -66,7 +66,6 @@ internal fun MarketsContent(
     ranking: WeeklyMarketRanking?,
     categoryScroll: ScrollState,
     onBrowseShops: (String?) -> Unit,
-    onSearch: () -> Unit,
     onShopSelected: (SequoShop) -> Unit,
     onCategorySelected: (String) -> Unit,
     onResetFilters: () -> Unit,
@@ -88,7 +87,6 @@ internal fun MarketsContent(
         MarketDiscoveryContent(
             featuredShops = discovery.featuredShops,
             onBrowseShops = { onBrowseShops(null) },
-            onSearch = onSearch,
             onShopSelected = onShopSelected,
             categoryContent = { MarketCategoryRail(catalog, selectedTypeKey, categoryScroll, onCategorySelected) },
         )

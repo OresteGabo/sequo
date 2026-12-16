@@ -726,7 +726,6 @@ internal fun SequoShell(
                     marketPage = marketPage,
                     marketRanking = marketRanking,
                     onMarketPageChanged = { marketPage = it },
-                    onOpenSearch = ::openCatalogSearch,
                     onBrowseCategorySelected = {
                         selectedMarketTypeKey = it
                         if (it.isBlank()) browseMode = CatalogBrowseMode.All
@@ -819,7 +818,6 @@ internal fun SequoContentStage(
     marketPage: MarketPage,
     marketRanking: WeeklyMarketRanking?,
     onMarketPageChanged: (MarketPage) -> Unit,
-    onOpenSearch: () -> Unit,
     onBrowseCategorySelected: (String) -> Unit,
     onResetBrowse: () -> Unit,
     onOpenMarketCategory: (String) -> Unit,
@@ -992,7 +990,6 @@ internal fun SequoContentStage(
                             browseScrollStates.removeState("market-directory")
                             onMarketPageChanged(MarketPage.Directory(area))
                         },
-                        onSearch = onOpenSearch,
                         onShopSelected = { onMarketPageChanged(MarketPage.Shop(it.marketKey, directory = null)) },
                         onCategorySelected = onBrowseCategorySelected,
                         onResetFilters = onResetBrowse,
