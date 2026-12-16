@@ -46,7 +46,9 @@ import dev.orestegabo.sequo.core.catalog.CatalogSnapshot
 import dev.orestegabo.sequo.core.catalog.CheckoutProvider
 import dev.orestegabo.sequo.core.catalog.CheckoutSummary
 import dev.orestegabo.sequo.core.catalog.DeliveryAddressInput
-import dev.orestegabo.sequo.core.catalog.DeliveryModeOffer
+import dev.orestegabo.sequo.core.catalog.DeliveryModeRequired
+import dev.orestegabo.sequo.core.catalog.DeliveryModeRestriction
+import dev.orestegabo.sequo.core.catalog.DeliveryOptionUnavailable
 import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
 import dev.orestegabo.sequo.core.catalog.MerchantNotAcceptingOrders
 import dev.orestegabo.sequo.core.catalog.RelayDestination
@@ -180,7 +182,7 @@ internal fun BasketContent(
     var relayPoints by remember { mutableStateOf<List<RelayDestination>?>(null) }
     var relaysFailed by remember { mutableStateOf(false) }
     var deliveryMode by remember { mutableStateOf<String?>(null) }
-    var modes by remember { mutableStateOf<List<DeliveryModeOffer>>(emptyList()) }
+    var deliveryModeChanged by remember { mutableStateOf(false) }
     var loyalty by remember { mutableStateOf<LoyaltyBalance?>(null) }
     var redeemLoyaltyPoints by remember { mutableStateOf(false) }
     var quoteRefresh by remember { mutableIntStateOf(0) }
@@ -234,7 +236,10 @@ internal fun BasketContent(
     var quote by remember(cart.items, quoteAddressId, addressRevision, relayPointId, relayPickup, deliveryMode, usePoints, quoteRefresh) {
         mutableStateOf<CartQuote?>(null)
     }
-    var quoteFailure by remember(quoteAddressId, relayPointId, relayPickup, deliveryMode, usePoints, quoteRefresh) {
+    var deliveryChoices by remember(cart.items, quoteAddressId, addressRevision, relayPointId, relayPickup) {
+        mutableStateOf<CartQuote?>(null)
+    }
+    var quoteFailure by remember(cart.items, quoteAddressId, addressRevision, relayPointId, relayPickup, deliveryMode, usePoints, quoteRefresh) {
         mutableStateOf<QuoteFailure?>(null)
     }
     val quoteFailed = quoteFailure != null
@@ -257,11 +262,28 @@ internal fun BasketContent(
             val refreshed = loadQuote(quoteAddressId, relayPointId, deliveryMode, usePoints)
             if (refreshed.testOrderAvailable) redeemLoyaltyPoints = false
             quote = refreshed
-            modes = refreshed.availableDeliveryModes
+            deliveryChoices = refreshed
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: MerchantNotAcceptingOrders) {
-            quoteFailure = QuoteFailure.MerchantPaused
+        } catch (_: DeliveryOptionUnavailable) {
+            if (deliveryMode != null) {
+                deliveryModeChanged = true
+                deliveryChoices = null
+                deliveryMode = null
+                checkoutError = null
+                requestedStep = CheckoutStep.Delivery
+            } else {
+                quoteFailure = QuoteFailure.Unavailable
+            }
+        } catch (problem: MerchantNotAcceptingOrders) {
+            deliveryChoices = null
+            quoteFailure = QuoteFailure.MerchantPaused(problem.cartItemIds)
+            requestedStep = CheckoutStep.Delivery
+        } catch (problem: DeliveryModeRequired) {
+            deliveryChoices = null
+            deliveryModeChanged = false
+            quoteFailure = QuoteFailure.IncompatibleModes(problem.unavailableModes)
+            requestedStep = CheckoutStep.Delivery
         } catch (_: Exception) {
             quoteFailure = QuoteFailure.Unavailable
         } finally {
@@ -271,7 +293,8 @@ internal fun BasketContent(
     val currentQuote = quote?.takeIf {
         !updating && !quoteLoading && !quoteFailed && selectedAddressAvailable && selectedRelayAvailable &&
             it.addressId == quoteAddressId && it.relayPointId == relayPointId &&
-            relayPickup == (it.fulfillmentMode == "RELAY") && it.redeemLoyaltyPoints == usePoints
+            relayPickup == (it.fulfillmentMode == "RELAY") && it.redeemLoyaltyPoints == usePoints &&
+            (deliveryMode == null || it.deliveryOption?.id == deliveryMode)
     }
     val destinationMessage = if (relayPickup) {
         when {
@@ -292,14 +315,21 @@ internal fun BasketContent(
         }
     }
     val deliveryRetryAvailable = if (relayPickup) !relayBlocked && (quoteFailed || relaysFailed) else quoteFailed || addressesFailed
+    val blockedArticles = cart.items.filter { line ->
+        line.id in (quoteFailure as? QuoteFailure.MerchantPaused)?.cartItemIds.orEmpty()
+    }
+    val incompatibleModes = (quoteFailure as? QuoteFailure.IncompatibleModes)?.modes
     val quoteFailureMessage = when {
-        quoteFailure == QuoteFailure.MerchantPaused -> Res.string.cart_merchant_not_accepting_orders
+        quoteFailure is QuoteFailure.MerchantPaused -> Res.string.cart_merchant_not_accepting_orders
+        incompatibleModes != null -> Res.string.checkout_delivery_no_compatible_mode
         relayPickup -> Res.string.cart_relay_quote_failed
         else -> Res.string.cart_quote_failed
     }
     val deliveryMessage = destinationMessage ?: when {
         quoteFailed -> quoteFailureMessage
         currentQuote == null -> Res.string.cart_updating_totals
+        currentQuote.availableDeliveryModes.isNotEmpty() && currentQuote.deliveryOption == null ->
+            Res.string.checkout_delivery_choose_mode
         else -> null
     }
 
@@ -326,7 +356,8 @@ internal fun BasketContent(
 
     fun resetDeliveryMode() {
         deliveryMode = null
-        modes = emptyList()
+        deliveryChoices = null
+        deliveryModeChanged = false
         checkoutError = null
     }
 
@@ -362,7 +393,6 @@ internal fun BasketContent(
     }
 
     fun retryQuote() {
-        if (quoteFailed) deliveryMode = null
         quote = null
         quoteRefresh++
         onRefresh()
@@ -390,6 +420,7 @@ internal fun BasketContent(
                 when (error.statusCode) {
                     409 -> {
                         checkoutError = CheckoutError.PriceChanged
+                        deliveryMode = reviewedQuote.deliveryOption?.id
                         retryQuote()
                     }
                     422 -> checkoutError = CheckoutError.Rejected
@@ -536,9 +567,11 @@ internal fun BasketContent(
                                 relayPoints = relayPoints,
                                 relaysFailed = relaysFailed,
                                 relayPointId = relayPointId,
-                                modes = modes,
-                                selectedModeId = deliveryMode ?: currentQuote?.deliveryOption?.id,
-                                quoteAvailable = currentQuote != null,
+                                deliveryChoices = deliveryChoices,
+                                incompatibleModes = incompatibleModes,
+                                blockedArticles = blockedArticles,
+                                selectedModeId = deliveryMode ?: deliveryChoices?.deliveryOption?.id,
+                                deliveryModeChanged = deliveryModeChanged,
                                 enabled = editingEnabled,
                                 splitPending = splitting,
                                 splitFailed = splitFailed && itemsFromSplit.isEmpty(),
@@ -566,8 +599,10 @@ internal fun BasketContent(
                                 },
                                 onModeSelected = { id ->
                                     deliveryMode = id
+                                    deliveryModeChanged = false
                                     checkoutError = null
                                 },
+                                onReviewCart = ::goBack,
                                 saveAddress = saveAddress,
                                 onAddressSaved = { saved ->
                                     addresses = addresses.orEmpty().filterNot { it.id == saved.id } + saved
@@ -595,7 +630,10 @@ internal fun BasketContent(
                                     }
                                 }
                             }
-                            if (deliveryMessage == Res.string.cart_updating_totals || deliveryMessage == quoteFailureMessage) {
+                            if (deliveryMessage == Res.string.cart_updating_totals ||
+                                (deliveryMessage == quoteFailureMessage && blockedArticles.isEmpty() && incompatibleModes == null) ||
+                                deliveryMessage == Res.string.checkout_delivery_choose_mode
+                            ) {
                                 CheckoutMessage(appText(deliveryMessage), error = quoteFailed)
                             }
                             if (deliveryRetryAvailable) {
@@ -673,7 +711,10 @@ internal fun BasketContent(
             onNext = {
                 if (editingEnabled) when (step) {
                     CheckoutStep.Cart -> if (cartAvailable) requestedStep = CheckoutStep.Delivery
-                    CheckoutStep.Delivery -> if (deliveryMessage == null) requestedStep = CheckoutStep.Payment
+                    CheckoutStep.Delivery -> if (deliveryMessage == null) {
+                        deliveryModeChanged = false
+                        requestedStep = CheckoutStep.Payment
+                    }
                     CheckoutStep.Payment -> placeOrder()
                 }
             },
@@ -901,15 +942,37 @@ private fun CheckoutPaymentOptions(
 
 @Composable
 private fun CheckoutOrderSummary(quote: CartQuote, cart: CartSnapshot, usePoints: Boolean, destination: String?) {
+    val colors = MaterialTheme.colorScheme
     SequoPanel {
         Column(Modifier.padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!destination.isNullOrBlank()) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(appText(Res.string.cart_relay_title), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = colors.onSurfaceVariant)
                     Text(destination, style = MaterialTheme.typography.titleSmall)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            }
+            quote.deliveryOption?.let { mode ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = SequoDesign.ControlShape,
+                    color = colors.surfaceContainerHigh,
+                ) {
+                    Row(
+                        Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(deliveryModeIcon(mode.id), contentDescription = null, tint = colors.primary)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(appText(deliveryModeName(mode.id)), style = MaterialTheme.typography.titleSmall)
+                            Text(checkoutDeliveryEstimate(mode), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            if (!destination.isNullOrBlank() || quote.deliveryOption != null) {
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.4f))
             }
             for (line in cart.items) {
                 val note = line.preparationNote?.takeIf(String::isNotBlank) ?: continue
@@ -923,19 +986,7 @@ private fun CheckoutOrderSummary(quote: CartQuote, cart: CartSnapshot, usePoints
             }
             CartAmount(appText(Res.string.basket_payment_items), quote.productTotalCfa)
             if (quote.optionTotalCfa != 0) CartAmount(appText(Res.string.cart_options), quote.optionTotalCfa)
-            if (quote.serviceFeeCfa != 0) CartAmount(appText(Res.string.cart_service_fee), quote.serviceFeeCfa)
-            quote.deliveryOption?.scheduledPricing?.let { charges ->
-                if (charges.weightFeeCfa > 0 || charges.specialItems.isNotEmpty()) {
-                    if (charges.distanceFeeCfa > 0) CartAmount(appText(Res.string.benefits_distance_fee), charges.distanceFeeCfa)
-                    if (charges.weightFeeCfa > 0) CartAmount(appText(Res.string.benefits_weight_fee), charges.weightFeeCfa)
-                    if (charges.specialItems.isNotEmpty()) Text(appText(Res.string.benefits_special_delivery), style = MaterialTheme.typography.labelMedium)
-                    for (charge in charges.specialItems) {
-                        val name = cart.items.firstOrNull { line -> line.id == charge.cartItemId }?.product?.name
-                            ?: appText(Res.string.benefits_special_item_fee)
-                        CartAmount("${charge.quantity} × $name", charge.quantity * charge.unitFeeCfa)
-                    }
-                }
-            }
+            CartAmount(appText(Res.string.cart_service_fee), quote.serviceFeeCfa)
             val hasDeliveryBenefits = quote.subscriptionDiscountCfa > 0 || quote.loyaltyDiscountCfa > 0 ||
                 quote.referralCreditAppliedCfa > 0 || quote.loyaltyPointsApplied > 0
             if (hasDeliveryBenefits) {
@@ -948,6 +999,31 @@ private fun CheckoutOrderSummary(quote: CartQuote, cart: CartSnapshot, usePoints
                 if (quote.loyaltyPointsApplied > 0) Res.string.benefits_points_applied else Res.string.benefits_no_points_applied
             ), style = MaterialTheme.typography.bodySmall)
             CartAmount(appText(if (hasDeliveryBenefits) Res.string.benefits_delivery_final else Res.string.basket_delivery), quote.deliveryFeeCfa)
+            quote.deliveryOption?.scheduledPricing?.let { charges ->
+                if (charges.weightFeeCfa > 0 || charges.specialItems.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = SequoDesign.ControlShape,
+                        color = colors.surfaceContainerLow,
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                appText(Res.string.checkout_delivery_price_breakdown),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            if (charges.distanceFeeCfa > 0) CartAmount(appText(Res.string.benefits_distance_fee), charges.distanceFeeCfa)
+                            if (charges.weightFeeCfa > 0) CartAmount(appText(Res.string.benefits_weight_fee), charges.weightFeeCfa)
+                            if (charges.specialItems.isNotEmpty()) Text(appText(Res.string.benefits_special_delivery), style = MaterialTheme.typography.labelMedium)
+                            for (charge in charges.specialItems) {
+                                val name = cart.items.firstOrNull { line -> line.id == charge.cartItemId }?.product?.name
+                                    ?: appText(Res.string.benefits_special_item_fee)
+                                CartAmount("${charge.quantity} × $name", charge.quantity * charge.unitFeeCfa)
+                            }
+                        }
+                    }
+                }
+            }
             if (quote.welcomeCreditAppliedCfa > 0) CartAmount(appText(Res.string.benefits_welcome_credit), -quote.welcomeCreditAppliedCfa)
             if (quote.welcomeCreditPending) Text(appText(Res.string.benefits_welcome_pending), style = MaterialTheme.typography.bodySmall)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .4f))
@@ -956,7 +1032,11 @@ private fun CheckoutOrderSummary(quote: CartQuote, cart: CartSnapshot, usePoints
     }
 }
 
-private enum class QuoteFailure { Unavailable, MerchantPaused }
+private sealed interface QuoteFailure {
+    data object Unavailable : QuoteFailure
+    data class MerchantPaused(val cartItemIds: List<String>) : QuoteFailure
+    data class IncompatibleModes(val modes: List<DeliveryModeRestriction>) : QuoteFailure
+}
 
 private enum class CheckoutError(val message: StringResource) {
     PriceChanged(Res.string.checkout_price_changed),
@@ -978,5 +1058,6 @@ private fun CartAmount(label: String, amount: Int, strong: Boolean = false) {
 internal fun deliveryModeName(id: String) = when (id) {
     "CLASSIC" -> Res.string.delivery_mode_classic
     "DEFERRED" -> Res.string.delivery_mode_deferred
-    else -> Res.string.delivery_mode_express
+    "EXPRESS" -> Res.string.delivery_mode_express
+    else -> Res.string.basket_delivery
 }

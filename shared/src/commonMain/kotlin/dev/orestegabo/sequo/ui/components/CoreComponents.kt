@@ -98,7 +98,9 @@ internal fun SequoCard(
     modifier: Modifier = Modifier,
     shape: RoundedCornerShape = SequoDesign.CardShape,
     color: Color = MaterialTheme.colorScheme.surface,
-    border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+    border: BorderStroke? = MaterialTheme.colorScheme.run {
+        BorderStroke(1.dp, if (background.luminance() > 0.5f) outlineVariant else outlineVariant.copy(alpha = 0.3f))
+    },
     content: @Composable () -> Unit,
 ) {
     Surface(

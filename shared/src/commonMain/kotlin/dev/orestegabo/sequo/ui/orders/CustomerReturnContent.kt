@@ -24,8 +24,9 @@ internal fun CustomerReturnContent(
     loadReturns: suspend (String) -> List<CustomerReturnRequest>,
     submit: suspend (String, String, String) -> CustomerReturnRequest,
     onRequested: () -> Unit,
+    initiallyExpanded: Boolean = false,
 ) {
-    var expanded by rememberSaveable(orderId) { mutableStateOf(false) }
+    var expanded by rememberSaveable(orderId) { mutableStateOf(initiallyExpanded) }
     var reason by rememberSaveable(orderId) { mutableStateOf("") }
     var retryReason by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
     val requestId = rememberSaveable(orderId) {
@@ -44,9 +45,8 @@ internal fun CustomerReturnContent(
             busy = true; failed = false; eligibility = null
             try {
                 val actualRequests = loadReturns(orderId)
-                val actualEligibility = loadEligibility(orderId)
                 requests = actualRequests
-                eligibility = actualEligibility
+                if (actualRequests.isEmpty()) eligibility = loadEligibility(orderId)
                 retryReason = null
                 submitFailed = false
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -64,7 +64,14 @@ internal fun CustomerReturnContent(
         if (failed) Text(appText(Res.string.returns_load_failed), color = MaterialTheme.colorScheme.error)
         if (submitFailed) Text(appText(Res.string.returns_request_failed), color = MaterialTheme.colorScheme.error)
         for (request in requests) {
+            val phase = when (request.status) {
+                "Requested", "AwaitingRelayDropoff", "DroppedAtRelay", "CollectedBySequo", "ReceivedBySequo", "RefundPending" ->
+                    Res.string.settings_return_ongoing
+                "Rejected" -> Res.string.settings_return_closed
+                else -> null
+            }
             Text(appText(Res.string.orders_return_reference) + " · " + (request.publicReference?.takeIf(String::isNotBlank) ?: request.id))
+            phase?.let { Text(appText(it), style = MaterialTheme.typography.labelMedium) }
             Text(appText(returnStatus(request.status)), style = MaterialTheme.typography.titleSmall)
             Text(request.reason)
             Text(request.requestedAt, style = MaterialTheme.typography.bodySmall)
@@ -170,6 +177,7 @@ private val returnInstructionTranslations = mapOf(
     "Arrange the customer-managed return directly with the seller. Keep your return ID; no relay drop-off is authorized by this instruction." to Res.string.returns_instruction_seller,
     "Your return is recorded. Contact SEQUO to confirm the existing return credential before going to a relay." to Res.string.returns_instruction_credential_pending,
     "The relay recorded your drop-off. Wait for SEQUO collection and inspection." to Res.string.returns_instruction_dropped,
+    "SEQUO collected the item. Physical receipt and inspection are pending." to Res.string.settings_return_collected_instruction,
     "SEQUO received the item. Its condition and refund eligibility are being reviewed." to Res.string.returns_instruction_received,
     "Refund processing is pending. This status does not confirm a completed payment." to Res.string.returns_instruction_refund_pending,
     "This return was rejected. Contact SEQUO for further instructions." to Res.string.returns_instruction_rejected,

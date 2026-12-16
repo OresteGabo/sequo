@@ -80,6 +80,7 @@ internal data class SequoProduct(
     val publicReference: String? = null,
     val categoryKey: String? = null,
     val canAcceptOrders: Boolean? = null,
+    val orderingMode: String? = null,
 ) {
     val needsDetailsBeforeAdding: Boolean
         get() = customizations.isNotEmpty() || preparationNotesAllowed
@@ -113,6 +114,7 @@ internal data class SequoShop(
     val coverUrl: String? = null,
     val publicReference: String? = null,
     val canAcceptOrders: Boolean? = null,
+    val scheduledDeliveryOnly: Boolean = false,
 )
 
 internal data class SequoProductListing(

@@ -100,6 +100,7 @@ internal fun SequoShell(
     initialDestination: SequoSection = SequoSection.Home,
 ) {
     var currentDestination by remember { mutableStateOf(initialDestination) }
+    var ordersInitialTab by remember(currentUser?.id) { mutableStateOf(OrderHistoryTab.All) }
     var notificationBackDestination by remember { mutableStateOf<SequoSection?>(null) }
     val cartClient = remember { CartApiClient() }
     DisposableEffect(cartClient) { onDispose(cartClient::close) }
@@ -321,6 +322,8 @@ internal fun SequoShell(
     }
 
     val activeShoppingNeed = shoppingPage?.takeIf { it.origin == currentDestination }?.need
+    val ordersUseLocalHeader = currentDestination == SequoSection.Orders && !isGuest && currentUser != null &&
+        !searchVisible && !favoritesVisible && !productOpen && activeShoppingNeed == null
     val cartPageVisible = currentDestination == SequoSection.Basket &&
         !searchVisible && !favoritesVisible && activeShoppingNeed == null && !productOpen
     var cartStep by remember(cartOwner, cartPageVisible) { mutableStateOf(CheckoutStep.Cart) }
@@ -359,6 +362,10 @@ internal fun SequoShell(
 
     val shoppingCollections = remember(catalogState) {
         (catalogState as? CatalogUiState.Ready)?.snapshot?.homeShoppingCollections().orEmpty()
+    }
+    val productsById = remember(catalogState) {
+        (catalogState as? CatalogUiState.Ready)?.snapshot?.products.orEmpty()
+            .associate { it.product.id to it.product }
     }
     val marketPageOpen = currentDestination == SequoSection.Markets && marketPage != MarketPage.Discovery
     val activeMarketShop = (marketPage as? MarketPage.Shop)?.let { page ->
@@ -436,6 +443,7 @@ internal fun SequoShell(
 
     fun navigateTo(destination: SequoSection) {
         favoritesVisible = false
+        if (destination == SequoSection.Orders) ordersInitialTab = OrderHistoryTab.All
         if (destination == SequoSection.Markets) {
             openCatalog()
         } else {
@@ -467,7 +475,7 @@ internal fun SequoShell(
                 selectedBrowseMode = browseMode.takeIf { currentDestination == SequoSection.Markets },
                 onShortcutSelected = { openCatalog(mode = it) },
                 onReloadCatalog = ::reloadCatalog,
-                onOpenHelp = { uriHandler.openUri("https://www.sequoservice.com/aide") },
+                onOpenHelp = { uriHandler.openUri(sequoHelpUrl(language)) },
             )
         },
     ) {
@@ -476,7 +484,9 @@ internal fun SequoShell(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(adminApprovalSnackbar) },
             topBar = {
-                SequoTopAppBar(
+                if (ordersUseLocalHeader) {
+                    Spacer(Modifier.fillMaxWidth().statusBarsPadding())
+                } else SequoTopAppBar(
                     currentDestination = currentDestination,
                     sectionTitle = when {
                         favoritesVisible -> savedProductsTitle()
@@ -538,12 +548,12 @@ internal fun SequoShell(
                     onDestinationSelected = ::navigateTo,
                     pendingBasketCount = basketCount,
                     notificationUnreadCount = notificationUnreadCount,
-                    modifier = Modifier.navigationBarsPadding(),
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surface).navigationBarsPadding(),
                 )
             },
         ) { contentPadding ->
             Box(Modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding)) {
-                SequoAmbientBackground(modifier = Modifier.fillMaxSize())
+                if (!ordersUseLocalHeader) SequoAmbientBackground(modifier = Modifier.fillMaxSize())
                 SequoContentStage(
                     currentDestination = currentDestination,
                     onDestinationSelected = ::navigateTo,
@@ -640,7 +650,7 @@ internal fun SequoShell(
                                         cartSubmissions--
                                     }
                                 },
-                                onOpenOrders = { currentDestination = SequoSection.Orders },
+                                onOpenOrders = { navigateTo(SequoSection.Orders) },
                                 onProgressChanged = { step, compact ->
                                     cartStep = step
                                     compactCartProgress = compact
@@ -650,7 +660,7 @@ internal fun SequoShell(
                             )
                         }
                     },
-                    ordersContent = {
+                    ordersContent = { ordersModifier ->
                         OrdersContent(
                             onBrowse = { openCatalog() },
                             loadCheckouts = { cartClient.checkouts(checkNotNull(cartAccessToken())) },
@@ -675,12 +685,20 @@ internal fun SequoShell(
                             loadReturnEligibility = { orderId -> cartClient.returnEligibility(checkNotNull(cartAccessToken()), orderId) },
                             loadReturns = { orderId -> cartClient.returns(checkNotNull(cartAccessToken()), orderId) },
                             submitReturn = { orderId, returnId, reason -> cartClient.requestReturn(checkNotNull(cartAccessToken()), orderId, returnId, reason) },
+                            modifier = ordersModifier,
+                            allowSystemBack = !drawerState.isOpen && drawerState.targetValue != DrawerValue.Open,
+                            initialTab = ordersInitialTab,
+                            productsById = productsById,
                         )
+                    },
+                    onOpenOrderTab = { tab ->
+                        navigateTo(SequoSection.Orders)
+                        ordersInitialTab = tab
                     },
                     notificationsContent = {
                         if (isGuest || currentUser == null) NotificationsContent(
                             onSignInRequested = onSignInRequested,
-                            onOpenOrders = { currentDestination = SequoSection.Orders },
+                            onOpenOrders = { navigateTo(SequoSection.Orders) },
                             onOpenPrivacy = { onOpenLegal(LegalInitialTab.Privacy) },
                             onOpenTerms = { onOpenLegal(LegalInitialTab.Terms) },
                             onUnreadCountChanged = { notificationUnreadCount = it },
@@ -689,7 +707,7 @@ internal fun SequoShell(
                             accessToken = cartAccessToken,
                             onUnreadCountChanged = { notificationUnreadCount = it },
                             onSignInRequested = onSignInRequested,
-                            onOpenOrders = { currentDestination = SequoSection.Orders },
+                            onOpenOrders = { navigateTo(SequoSection.Orders) },
                             onOpenBargaining = { thread ->
                                 val product = checkNotNull(catalogClient.product(thread.productId))
                                 val shop = checkNotNull(catalogClient.shop(checkNotNull(product.merchantId)))
@@ -790,7 +808,8 @@ internal fun SequoContentStage(
     onProductSelected: (SequoProductListing) -> Unit,
     onCloseProduct: () -> Unit,
     cartContent: @Composable (Modifier) -> Unit,
-    ordersContent: @Composable () -> Unit,
+    ordersContent: @Composable (Modifier) -> Unit,
+    onOpenOrderTab: (OrderHistoryTab) -> Unit,
     notificationsContent: @Composable () -> Unit,
     searchVisible: Boolean,
     favoritesVisible: Boolean,
@@ -948,6 +967,8 @@ internal fun SequoContentStage(
         )
     } else if (currentDestination == SequoSection.Basket && !isGuest) {
         cartContent(modifier)
+    } else if (currentDestination == SequoSection.Orders && !isGuest) {
+        ordersContent(modifier)
     } else {
         key(currentDestination, selectedMarketTypeKey, browseMode) {
             val marketLanding = currentDestination == SequoSection.Markets &&
@@ -986,17 +1007,13 @@ internal fun SequoContentStage(
                         onSignIn = onSignInRequested,
                         onBrowse = { onDestinationSelected(SequoSection.Markets) },
                     )
-                    SequoSection.Orders -> if (isGuest) {
-                        GuestSignInPanel(
-                            visual = EmptyStateVisual.Orders,
-                            title = appText(Res.string.guest_orders_title),
-                            detail = appText(Res.string.guest_orders_detail),
-                            onSignIn = onSignInRequested,
-                            onBrowse = { onDestinationSelected(SequoSection.Markets) },
-                        )
-                    } else {
-                        ordersContent()
-                    }
+                    SequoSection.Orders -> GuestSignInPanel(
+                        visual = EmptyStateVisual.Orders,
+                        title = appText(Res.string.guest_orders_title),
+                        detail = appText(Res.string.guest_orders_detail),
+                        onSignIn = onSignInRequested,
+                        onBrowse = { onDestinationSelected(SequoSection.Markets) },
+                    )
                     SequoSection.Notifications -> notificationsContent()
                     SequoSection.Settings -> AccountContent(
                         currentUser = currentUser,
@@ -1027,6 +1044,7 @@ internal fun SequoContentStage(
                         onRequestAccountDeletion = onRequestAccountDeletion,
                         pendingAdminLoginRequestCount = pendingAdminLoginRequestCount,
                         onAdminLoginRequestsClick = onAdminLoginRequestsClick,
+                        onOpenOrderTab = onOpenOrderTab,
                     )
                 }
             }

@@ -64,6 +64,7 @@ import dev.orestegabo.sequo.ui.catalog.shopPreviewPhotos
 import sequo.shared.generated.resources.Res
 import sequo.shared.generated.resources.home_see_all
 import sequo.shared.generated.resources.catalog_shop_not_accepting_orders
+import sequo.shared.generated.resources.catalog_shop_scheduled_only
 import sequo.shared.generated.resources.market_open_now
 
 @Composable
@@ -324,6 +325,7 @@ private fun MarketStorefrontInfo(shop: SequoShop, french: Boolean, modifier: Mod
 
 @Composable
 internal fun marketShopOrdersLabel(shop: SequoShop): String? {
+    if (shop.scheduledDeliveryOnly) return appText(Res.string.catalog_shop_scheduled_only)
     val french = LocalAppLanguage.current == AppLanguage.French
     val status = shop.openStatus?.trim()?.takeIf(String::isNotEmpty)
     return when (shop.canAcceptOrders) {

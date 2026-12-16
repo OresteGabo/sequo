@@ -320,7 +320,7 @@ private fun trackingTimestamp(value: String): String? {
     return "${utc.substringBefore('T')} · ${utc.substringAfter('T').take(5)} UTC"
 }
 
-private val OrderTrackingStage.label: StringResource
+internal val OrderTrackingStage.label: StringResource
     get() = when (this) {
         OrderTrackingStage.Paid -> Res.string.orders_tracking_paid
         OrderTrackingStage.WaitingForSeller -> Res.string.orders_tracking_waiting_seller
