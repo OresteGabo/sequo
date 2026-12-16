@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.feature.settings.appText
+import dev.orestegabo.sequo.logic.formatCfa
 import org.jetbrains.compose.resources.StringResource
 import sequo.shared.generated.resources.*
 import kotlin.time.Instant
@@ -53,7 +54,13 @@ import kotlin.time.Instant
 internal fun OrderTrackingSummary(progress: OrderTrackingProgress) {
     val notice = progress.notice
     if (notice != null) {
-        OrderTrackingNoticeCard(notice, progress.merchantResponseUnderReview)
+        OrderTrackingNoticeCard(
+            notice,
+            progress.merchantResponseUnderReview,
+            detailOverride = progress.confirmationExpiry?.let { expiry ->
+                visibleExpiryRefund(expiry)?.expiryLabel ?: Res.string.orders_tracking_cancelled
+            },
+        )
         return
     }
 
@@ -123,6 +130,8 @@ internal fun OrderTrackingTimeline(progress: OrderTrackingProgress, showTitle: B
     val notice = progress.notice
     val steps = if (notice == null) progress.steps else progress.steps.take(currentIndex + 1)
     val finished = progress.steps.lastOrNull()?.stage == progress.current
+    val expiry = progress.confirmationExpiry
+    val refund = visibleExpiryRefund(expiry)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (showTitle) {
             Text(
@@ -132,16 +141,44 @@ internal fun OrderTrackingTimeline(progress: OrderTrackingProgress, showTitle: B
                 fontWeight = FontWeight.Bold,
             )
         }
-        if (notice != null) OrderTrackingNoticeCard(notice, progress.merchantResponseUnderReview)
+        if (notice != null && expiry == null) OrderTrackingNoticeCard(notice, progress.merchantResponseUnderReview)
         Column {
             steps.forEachIndexed { index, step ->
                 OrderTrackingTimelineRow(
-                    step = step,
+                    label = step.stage.label,
+                    icon = step.stage.icon,
+                    reachedAt = step.reachedAt,
                     current = index == currentIndex && notice == null && !finished,
                     completed = index < currentIndex || (index == currentIndex && (notice != null || finished)),
                     hasPrevious = index > 0,
-                    hasNext = index < steps.lastIndex,
+                    hasNext = index < steps.lastIndex || expiry != null,
                 )
+            }
+            if (expiry != null) {
+                OrderTrackingTimelineRow(
+                    label = OrderTrackingNotice.MerchantConfirmationExpired.label,
+                    icon = Icons.Outlined.Schedule,
+                    reachedAt = expiry.expiredAt,
+                    current = false,
+                    completed = true,
+                    hasPrevious = steps.isNotEmpty(),
+                    hasNext = refund != null,
+                    detail = appText(Res.string.orders_tracking_expiry_cancelled),
+                )
+                if (refund != null) {
+                    val finishedRefund = refund == OrderRefundTracking.Confirmed || refund == OrderRefundTracking.NotApplicable
+                    OrderTrackingTimelineRow(
+                        label = refund.expiryLabel,
+                        icon = if (refund == OrderRefundTracking.Confirmed) Icons.Filled.Check else Icons.Outlined.CreditCard,
+                        reachedAt = expiry.refundUpdatedAt,
+                        current = !finishedRefund,
+                        completed = finishedRefund,
+                        hasPrevious = true,
+                        hasNext = false,
+                        detail = appText(refund.expiryDetail),
+                        amountCfa = expiry.amountCfa,
+                    )
+                }
             }
         }
     }
@@ -182,26 +219,32 @@ internal fun OrderTrackingParts(parts: List<OrderTrackingPart>) {
 
 @Composable
 private fun OrderTrackingTimelineRow(
-    step: OrderTrackingStep,
+    label: StringResource,
+    icon: ImageVector,
+    reachedAt: String?,
     current: Boolean,
     completed: Boolean,
     hasPrevious: Boolean,
     hasNext: Boolean,
+    detail: String? = null,
+    amountCfa: Int? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val markerSize = 26.dp
-    val stage = appText(step.stage.label)
-    val status = appText(when {
+    val stage = appText(label)
+    val status = detail ?: appText(when {
         current -> Res.string.orders_tracking_current
         completed -> Res.string.orders_tracking_completed
         else -> Res.string.orders_tracking_upcoming
     })
-    val timestamp = step.reachedAt?.let(::trackingTimestamp)
+    val metadata = listOfNotNull(amountCfa?.let(::formatCfa), reachedAt?.let(::trackingTimestamp))
+        .joinToString(" · ").takeIf(String::isNotEmpty)
     val activeConnector = colors.primary.copy(alpha = 0.4f)
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).height(IntrinsicSize.Min)
             .clearAndSetSemantics {
-                contentDescription = listOfNotNull(stage, status, timestamp).joinToString(". ")
+                contentDescription = listOfNotNull(stage, status, metadata).joinToString(". ")
+                if (detail != null) liveRegion = LiveRegionMode.Polite
             },
         horizontalArrangement = Arrangement.spacedBy(9.dp),
         verticalAlignment = Alignment.Top,
@@ -243,7 +286,7 @@ private fun OrderTrackingTimelineRow(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (completed) Icons.Filled.Check else step.stage.icon,
+                        imageVector = if (completed && detail == null) Icons.Filled.Check else icon,
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
                     )
@@ -264,20 +307,27 @@ private fun OrderTrackingTimelineRow(
                     else -> colors.onSurfaceVariant
                 },
             )
-            if (timestamp != null) {
-                Text(timestamp, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (detail != null) {
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            if (metadata != null) {
+                Text(metadata, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
     }
 }
 
 @Composable
-private fun OrderTrackingNoticeCard(notice: OrderTrackingNotice, responseUnderReview: Boolean) {
+private fun OrderTrackingNoticeCard(
+    notice: OrderTrackingNotice,
+    responseUnderReview: Boolean,
+    detailOverride: StringResource? = null,
+) {
     val colors = MaterialTheme.colorScheme
     val error = notice.isMerchantResponse || notice in setOf(
         OrderTrackingNotice.DeliveryProblem, OrderTrackingNotice.Cancelled, OrderTrackingNotice.MerchantCancelled,
     )
-    val detail = when {
+    val detail = detailOverride ?: when {
         notice == OrderTrackingNotice.MerchantCancelled -> Res.string.orders_tracking_paid
         notice == OrderTrackingNotice.MerchantCancellationReview -> Res.string.orders_tracking_merchant_review
         notice.isMerchantResponse -> if (responseUnderReview) Res.string.orders_tracking_merchant_review else Res.string.orders_tracking_merchant_cancelled
@@ -300,8 +350,9 @@ private fun OrderTrackingNoticeCard(notice: OrderTrackingNotice, responseUnderRe
                     OrderTrackingNotice.Cancelled, OrderTrackingNotice.MerchantRefused, OrderTrackingNotice.MerchantCancelled -> Icons.Filled.Close
                     OrderTrackingNotice.ReturnRequested, OrderTrackingNotice.MerchantConfirmationExpired,
                     OrderTrackingNotice.MerchantCancellationReview, OrderTrackingNotice.OperationsReview,
-                    OrderTrackingNotice.RefundInstructionRecorded, OrderTrackingNotice.RefundUnconfirmed -> Icons.Outlined.Schedule
-                    OrderTrackingNotice.Refunded -> Icons.Filled.Check
+                    OrderTrackingNotice.RefundInstructionRecorded, OrderTrackingNotice.RefundSubmitted,
+                    OrderTrackingNotice.RefundReviewRequired, OrderTrackingNotice.RefundUnconfirmed -> Icons.Outlined.Schedule
+                    OrderTrackingNotice.Refunded, OrderTrackingNotice.RefundNotApplicable -> Icons.Filled.Check
                 },
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
@@ -361,6 +412,30 @@ internal val OrderTrackingNotice.label: StringResource
         OrderTrackingNotice.OperationsReview -> Res.string.orders_tracking_merchant_review
         OrderTrackingNotice.ReturnRequested -> Res.string.orders_return_requested
         OrderTrackingNotice.RefundInstructionRecorded -> Res.string.orders_tracking_refund_instruction
+        OrderTrackingNotice.RefundSubmitted -> Res.string.orders_tracking_refund_submitted
+        OrderTrackingNotice.RefundReviewRequired -> Res.string.orders_tracking_refund_review
         OrderTrackingNotice.RefundUnconfirmed -> Res.string.orders_tracking_refund_unconfirmed
         OrderTrackingNotice.Refunded -> Res.string.orders_refunded
+        OrderTrackingNotice.RefundNotApplicable -> Res.string.orders_tracking_refund_not_applicable
+    }
+
+@Composable
+private fun visibleExpiryRefund(expiry: OrderConfirmationExpiry?): OrderRefundTracking? =
+    expiry?.refund?.takeUnless { it == OrderRefundTracking.NotApplicable && LocalOrdersScreenshotMode.current }
+
+private val OrderRefundTracking.expiryLabel: StringResource
+    get() = when (this) {
+        OrderRefundTracking.InstructionRecorded -> Res.string.orders_tracking_refund_pending
+        OrderRefundTracking.Confirmed -> Res.string.orders_tracking_refund_confirmed
+        else -> notice.label
+    }
+
+private val OrderRefundTracking.expiryDetail: StringResource
+    get() = when (this) {
+        OrderRefundTracking.InstructionRecorded -> Res.string.orders_tracking_refund_pending_detail
+        OrderRefundTracking.Submitted -> Res.string.orders_tracking_refund_submitted_detail
+        OrderRefundTracking.ReviewRequired -> Res.string.orders_tracking_refund_review_detail
+        OrderRefundTracking.Unconfirmed -> Res.string.orders_tracking_refund_unconfirmed_detail
+        OrderRefundTracking.Confirmed -> Res.string.orders_tracking_refund_confirmed_detail
+        OrderRefundTracking.NotApplicable -> Res.string.orders_tracking_refund_not_applicable_detail
     }

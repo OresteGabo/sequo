@@ -335,6 +335,51 @@ class OrderTrackingProgressTest {
         assertEquals(OrderTrackingNotice.Refunded, legacy.copy(refundStatus = "PROVIDER_CONFIRMED").trackingProgress()?.notice)
     }
 
+    @Test
+    fun confirmationExpiryShowsRefundProgressWithoutInventingProviderConfirmation() {
+        val cancelled = order(status = "CANCELLED").copy(
+            timeline = listOf(CustomerOrderTimelineEvent("MERCHANT_RESPONSE_EXPIRED", at(9))),
+            refundAmountCfa = 2400,
+            refundUpdatedAt = at(12),
+        )
+        val states = mapOf(
+            null to OrderRefundTracking.Unconfirmed,
+            "INSTRUCTION_RECORDED" to OrderRefundTracking.InstructionRecorded,
+            "SUBMITTED" to OrderRefundTracking.Submitted,
+            "REVIEW_REQUIRED" to OrderRefundTracking.ReviewRequired,
+            "PROVIDER_CONFIRMED" to OrderRefundTracking.Confirmed,
+        )
+        for ((status, expected) in states) {
+            val progress = assertNotNull(cancelled.copy(refundStatus = status).trackingProgress())
+            assertEquals(OrderTrackingNotice.MerchantConfirmationExpired, progress.notice)
+            assertNull(progress.next)
+            val expiry = assertNotNull(progress.confirmationExpiry)
+            assertEquals(at(9), expiry.expiredAt)
+            assertEquals(expected, expiry.refund)
+            assertEquals(2400, expiry.amountCfa)
+            assertEquals(at(12), expiry.refundUpdatedAt)
+        }
+
+        val refunded = cancelled.copy(order = cancelled.order.copy(orderStatus = "REFUNDED"), refundStatus = "PROVIDER_CONFIRMED")
+        assertEquals(OrderTrackingNotice.MerchantConfirmationExpired, refunded.trackingProgress()?.notice)
+        assertEquals(OrderRefundTracking.Confirmed, refunded.trackingProgress()?.confirmationExpiry?.refund)
+    }
+
+    @Test
+    fun expiryWithoutAChargeOrWithAnOngoingOrderDoesNotImplyARefund() {
+        val placed = order().copy(timeline = listOf(CustomerOrderTimelineEvent("MERCHANT_RESPONSE_EXPIRED", at(9))))
+        assertNull(placed.trackingProgress()?.confirmationExpiry)
+        val cancelled = placed.copy(order = placed.order.copy(orderStatus = "CANCELLED"))
+        val sandbox = cancelled.copy(refundStatus = "NOT_APPLICABLE", refundAmountCfa = 2400, refundUpdatedAt = at(12))
+        val simulated = cancelled.copy(order = cancelled.order.copy(testOrder = true))
+        for (details in listOf(sandbox, simulated)) {
+            val expiry = assertNotNull(details.trackingProgress()?.confirmationExpiry)
+            assertEquals(OrderRefundTracking.NotApplicable, expiry.refund)
+            assertNull(expiry.amountCfa)
+            assertNull(expiry.refundUpdatedAt)
+        }
+    }
+
     private fun order(
         route: String? = null,
         status: String = "ACCEPTED_FOR_FULFILLMENT",

@@ -13,16 +13,29 @@ internal enum class OrderTrackingStage {
 
 internal enum class OrderTrackingNotice {
     DeliveryProblem, Cancelled, MerchantRefused, MerchantConfirmationExpired, MerchantCancelled, MerchantCancellationReview,
-    OperationsReview, ReturnRequested, RefundInstructionRecorded, RefundUnconfirmed, Refunded;
+    OperationsReview, ReturnRequested, RefundInstructionRecorded, RefundSubmitted, RefundReviewRequired,
+    RefundUnconfirmed, Refunded, RefundNotApplicable;
 
     val isMerchantResponse: Boolean get() = this == MerchantRefused || this == MerchantConfirmationExpired
 }
 
 internal enum class OrderRefundTracking(val notice: OrderTrackingNotice) {
     InstructionRecorded(OrderTrackingNotice.RefundInstructionRecorded),
+    Submitted(OrderTrackingNotice.RefundSubmitted),
+    ReviewRequired(OrderTrackingNotice.RefundReviewRequired),
     Unconfirmed(OrderTrackingNotice.RefundUnconfirmed),
     Confirmed(OrderTrackingNotice.Refunded),
+    NotApplicable(OrderTrackingNotice.RefundNotApplicable);
+
+    val awaitsProvider: Boolean get() = this == InstructionRecorded || this == Submitted
 }
+
+internal data class OrderConfirmationExpiry(
+    val expiredAt: String?,
+    val refund: OrderRefundTracking,
+    val amountCfa: Int?,
+    val refundUpdatedAt: String?,
+)
 
 internal data class OrderTrackingStep(val stage: OrderTrackingStage, val reachedAt: String? = null)
 
@@ -38,6 +51,7 @@ internal data class OrderTrackingProgress(
     val notice: OrderTrackingNotice? = null,
     val merchantResponseUnderReview: Boolean = false,
     val sellerParts: List<OrderTrackingPart> = emptyList(),
+    val confirmationExpiry: OrderConfirmationExpiry? = null,
 ) {
     val next: OrderTrackingStage?
         get() = if (notice == null) steps.dropWhile { it.stage != current }.getOrNull(1)?.stage else null
@@ -53,8 +67,11 @@ private val persistedOrderStatuses = setOf("ACCEPTED_FOR_FULFILLMENT", "DELIVERE
 
 internal fun CustomerOrderDetails.refundTracking(): OrderRefundTracking? = when (refundStatus) {
     "INSTRUCTION_RECORDED" -> OrderRefundTracking.InstructionRecorded
+    "SUBMITTED" -> OrderRefundTracking.Submitted
+    "REVIEW_REQUIRED" -> OrderRefundTracking.ReviewRequired
     "UNCONFIRMED" -> OrderRefundTracking.Unconfirmed
     "PROVIDER_CONFIRMED" -> OrderRefundTracking.Confirmed
+    "NOT_APPLICABLE" -> OrderRefundTracking.NotApplicable
     else -> OrderRefundTracking.Unconfirmed.takeIf { order.orderStatus == "REFUNDED" }
 }
 
@@ -121,7 +138,20 @@ internal fun CustomerOrderDetails.trackingProgress(): OrderTrackingProgress? {
         }
     }
     val merchantResponseUnderReview = canBeUnderReview && (orderUnderReview ?: (responseNotice != null))
+    val confirmationExpiry = if (!finished &&
+        (order.orderStatus == "CANCELLED" || order.orderStatus == "REFUNDED") &&
+        responseNotice == OrderTrackingNotice.MerchantConfirmationExpired
+    ) {
+        val refund = if (order.testOrder) OrderRefundTracking.NotApplicable else refundTracking() ?: OrderRefundTracking.Unconfirmed
+        OrderConfirmationExpiry(
+            expiredAt = timeline.lastOrNull { it.eventType == "MERCHANT_RESPONSE_EXPIRED" }?.createdAt,
+            refund = refund,
+            amountCfa = refundAmountCfa?.takeIf { it > 0 && refund != OrderRefundTracking.NotApplicable },
+            refundUpdatedAt = refundUpdatedAt.takeUnless { refund == OrderRefundTracking.NotApplicable },
+        )
+    } else null
     val notice = when {
+        confirmationExpiry != null -> OrderTrackingNotice.MerchantConfirmationExpired
         order.orderStatus == "CANCELLED" -> responseNotice ?: OrderTrackingNotice.Cancelled
         order.orderStatus == "RETURN_REQUESTED" -> OrderTrackingNotice.ReturnRequested
         order.orderStatus == "REFUNDED" -> refundTracking()?.notice ?: OrderTrackingNotice.RefundUnconfirmed
@@ -164,7 +194,11 @@ internal fun CustomerOrderDetails.trackingProgress(): OrderTrackingProgress? {
             Delivered, Collected -> finishedAt
             WaitingForSeller -> null
         }
-    }.copy(merchantResponseUnderReview = merchantResponseUnderReview, sellerParts = sellerParts)
+    }.copy(
+        merchantResponseUnderReview = merchantResponseUnderReview,
+        sellerParts = sellerParts,
+        confirmationExpiry = confirmationExpiry,
+    )
 }
 
 private fun CustomerMerchantSubOrder.fulfillmentStage(pickup: Boolean): OrderTrackingStage = when {

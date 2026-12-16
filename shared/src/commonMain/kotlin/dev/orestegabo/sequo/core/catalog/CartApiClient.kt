@@ -427,6 +427,8 @@ internal data class CustomerOrderDetails(
     val orderUnderReview: Boolean? = null,
     val refundStatus: String? = null,
     val returnState: String? = null,
+    val refundAmountCfa: Int? = null,
+    val refundUpdatedAt: String? = null,
 )
 
 @Serializable

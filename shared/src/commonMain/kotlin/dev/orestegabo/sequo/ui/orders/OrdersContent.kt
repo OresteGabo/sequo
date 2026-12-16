@@ -72,6 +72,8 @@ import kotlin.math.roundToInt
 import kotlin.time.Instant
 import sequo.shared.generated.resources.*
 
+internal val LocalOrdersScreenshotMode = staticCompositionLocalOf { false }
+
 @Composable
 internal fun OrdersContent(
     onBrowse: () -> Unit,
@@ -138,6 +140,7 @@ internal fun OrdersContent(
         }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var checkedCompletedCheckout = false
+            var refundReadbacks = 0
             while (true) {
                 refreshing = true
                 try {
@@ -171,9 +174,19 @@ internal fun OrdersContent(
                 val needsOrderReadback = !checkedCompletedCheckout && checkouts.any {
                     it.status == "COMPLETED" && it.checkoutId !in confirmedCheckouts
                 }
-                if (!failed && !activeOrder && !pendingPayment && !needsOrderReadback) break
+                val refundCheckout = selectedCheckout
+                val awaitingRefund = orders.any {
+                    it.order.checkoutId == refundCheckout && it.order.orderStatus == "CANCELLED" &&
+                        !it.order.testOrder && it.refundTracking()?.awaitsProvider == true
+                }
+                // Follow a newly submitted refund briefly while its detail is open.
+                val needsRefundReadback = awaitingRefund && refundReadbacks < 6
+                refundReadbacks = if (awaitingRefund) refundReadbacks + 1 else 0
+                val needsWorkspaceReadback = failed || activeOrder || pendingPayment || needsOrderReadback
+                if (!needsWorkspaceReadback && !needsRefundReadback) break
                 checkedCompletedCheckout = checkedCompletedCheckout || needsOrderReadback
                 delay(if (failed) 30_000L else 10_000L)
+                if (!needsWorkspaceReadback && selectedCheckout != refundCheckout) break
             }
         }
     }
@@ -350,6 +363,7 @@ internal fun OrdersContent(
                                 onClick = {
                                     focusManager.clearFocus()
                                     selectedCheckout = row.checkoutId
+                                    if (row.progress?.confirmationExpiry?.refund?.awaitsProvider == true) refresh++
                                 },
                             )
                         }
@@ -361,9 +375,10 @@ internal fun OrdersContent(
     }
 
     val row = selected
+    val showTestTools = !LocalOrdersScreenshotMode.current
     val returnFirst = activeTab == OrderHistoryTab.Returns
     val returnContent: @Composable () -> Unit = {
-        if (row.persistedOrder) {
+        if (row.persistedOrder && row.progress?.confirmationExpiry == null) {
             CustomerReturnContent(
                 row.id, refresh, loadReturnEligibility, loadReturns, submitReturn,
                 onRequested = { refresh++ },
@@ -390,7 +405,9 @@ internal fun OrdersContent(
                 Column(Modifier.padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OrderHistoryTileContent(row, productsById, showRefund = returnFirst)
                     if (row.progress != null && !returnFirst) OrderTrackingSummary(row.progress)
-                    if (row.refund != null && !returnFirst && row.status != "REFUNDED") {
+                    if (row.refund != null && !returnFirst && row.status != "REFUNDED" &&
+                        row.progress?.confirmationExpiry == null && row.refund != OrderRefundTracking.NotApplicable
+                    ) {
                         Text(appText(row.refund.notice.label), style = MaterialTheme.typography.bodyMedium)
                     }
                     if (returnFirst) returnContent()
@@ -410,16 +427,17 @@ internal fun OrdersContent(
                             }
                         }
                     }
-                    if (row.kkiapay && !row.persistedOrder && row.status == "AWAITING_WEBHOOK") {
+                    val showPaymentControls = showTestTools || (!row.paymentSandbox && !row.testOrder)
+                    if (showPaymentControls && row.kkiapay && !row.persistedOrder && row.status == "AWAITING_WEBHOOK") {
                         KkiapayOrderControls(row.id, row.paymentSandbox, startKkiapayPayment, refreshKkiapayPayment, onChanged = { refresh++ })
                     }
-                    if (row.testOrder && (!row.kkiapay || row.persistedOrder)) {
+                    if (showTestTools && row.testOrder && (!row.kkiapay || row.persistedOrder)) {
                         TestOrderControls(
                             row.checkoutId, row.persistedOrder, row.status, refresh, confirmTestPayment, loadTestDispatch, assignTestRider,
                             onChanged = { refresh++ }, trackingStage = row.progress?.current,
                         )
                     }
-                    if (dev.orestegabo.sequo.core.network.NetworkConfig.Environment == "DEMO") {
+                    if (showTestTools && dev.orestegabo.sequo.core.network.NetworkConfig.Environment == "DEMO") {
                         DemoOrderControls(row.checkoutId, refresh, loadDemoJourney, advanceDemoJourney, onChanged = { refresh++ })
                     }
                     if (row.pickupOrder) CustomerPickupConfirmationContent(
@@ -650,11 +668,12 @@ private fun OrderHistoryRow.statusTone(showRefund: Boolean): StatusTone {
         Res.string.orders_tracking_on_the_way -> StatusTone.InTransit
         Res.string.orders_delivered, Res.string.orders_tracking_collected -> StatusTone.Delivered
         Res.string.orders_return_requested, Res.string.settings_return_closed,
-        OrderTrackingNotice.RefundInstructionRecorded.label, OrderTrackingNotice.RefundUnconfirmed.label,
+        OrderTrackingNotice.RefundInstructionRecorded.label, OrderTrackingNotice.RefundSubmitted.label,
+        OrderTrackingNotice.RefundReviewRequired.label, OrderTrackingNotice.RefundUnconfirmed.label,
         OrderTrackingNotice.Refunded.label -> StatusTone.ReturnRequested
         Res.string.orders_tile_payment_failed -> StatusTone.PaymentFailed
         else -> when {
-            status == "CANCELLED" -> StatusTone.Cancelled
+            status == "CANCELLED" || progress?.confirmationExpiry != null -> StatusTone.Cancelled
             progress?.notice != null -> StatusTone.NeedsAttention
             else -> StatusTone.Neutral
         }
@@ -664,7 +683,7 @@ private fun OrderHistoryRow.statusTone(showRefund: Boolean): StatusTone {
 private fun OrderHistoryRow.matchesStatusFilter(filter: StatusTone?): Boolean = when (filter) {
     null -> true
     StatusTone.ReturnRequested -> inTab(OrderHistoryTab.Returns)
-    StatusTone.Cancelled -> status == "CANCELLED"
+    StatusTone.Cancelled -> statusTone(showRefund = false) == StatusTone.Cancelled || status == "CANCELLED"
     else -> statusTone(showRefund = false) == filter
 }
 
@@ -766,9 +785,11 @@ private data class OrderHistoryRow(
 ) {
     val createdInstant = runCatching { Instant.parse(createdAt) }.getOrNull()
 
-    fun inTab(tab: OrderHistoryTab): Boolean =
-        (tab == OrderHistoryTab.Returns && returnGroup != null) ||
-            tab.includesOrder(status, persistedOrder, hasRefund = refund != null)
+    fun inTab(tab: OrderHistoryTab): Boolean {
+        if (progress?.confirmationExpiry != null) return tab == OrderHistoryTab.All || tab == OrderHistoryTab.Past
+        return (tab == OrderHistoryTab.Returns && returnGroup != null) ||
+            tab.includesOrder(status, persistedOrder, hasRefund = refund != null && refund != OrderRefundTracking.NotApplicable)
+    }
 }
 
 private fun customerDeliveryStatus(status: String) = when (status) {

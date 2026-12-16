@@ -1,13 +1,20 @@
 package dev.orestegabo.sequo
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.window.ComposeUIViewController
 import dev.orestegabo.sequo.core.auth.AppleSignInResult
 import dev.orestegabo.sequo.core.auth.GoogleSignInFailureReason
 import dev.orestegabo.sequo.core.auth.GoogleSignInResult
 import dev.orestegabo.sequo.feature.settings.AppLanguage
+import dev.orestegabo.sequo.ui.orders.LocalOrdersScreenshotMode
 import kotlinx.coroutines.suspendCancellableCoroutine
+import platform.Foundation.NSProcessInfo
 import kotlin.coroutines.resume
+import kotlin.experimental.ExperimentalNativeApi
+import kotlin.native.Platform
 
+@OptIn(ExperimentalNativeApi::class)
 fun MainViewController(
     onGoogleSignIn: (((GoogleSignInResult) -> Unit) -> Unit) = { complete ->
         complete(GoogleSignInResult.Failure(GoogleSignInFailureReason.NotConfigured))
@@ -17,26 +24,31 @@ fun MainViewController(
     onHomeEntered: (AppLanguage) -> Unit = {},
     openNotificationsRequest: Int = 0,
 ) = ComposeUIViewController {
+    val ordersScreenshotMode = remember {
+        Platform.isDebugBinary && NSProcessInfo.processInfo.arguments.contains("--orders-screenshots")
+    }
+    CompositionLocalProvider(LocalOrdersScreenshotMode provides ordersScreenshotMode) {
         App(
-        onGoogleSignIn = {
-            suspendCancellableCoroutine { continuation ->
-                onGoogleSignIn { result ->
-                    if (continuation.isActive) {
-                        continuation.resume(result)
+            onGoogleSignIn = {
+                suspendCancellableCoroutine { continuation ->
+                    onGoogleSignIn { result ->
+                        if (continuation.isActive) {
+                            continuation.resume(result)
+                        }
                     }
                 }
-            }
-        },
-        onAppleSignIn = { nonce ->
-            suspendCancellableCoroutine { continuation ->
-                onAppleSignIn(nonce) { result ->
-                    if (continuation.isActive) continuation.resume(result)
+            },
+            onAppleSignIn = { nonce ->
+                suspendCancellableCoroutine { continuation ->
+                    onAppleSignIn(nonce) { result ->
+                        if (continuation.isActive) continuation.resume(result)
+                    }
                 }
-            }
-        },
-        onGoogleSignOut = { onGoogleSignOut() },
-        onHomeEntered = onHomeEntered,
-        openNotificationsRequest = openNotificationsRequest,
-        ownerAppleLinkAvailable = true,
-    )
+            },
+            onGoogleSignOut = { onGoogleSignOut() },
+            onHomeEntered = onHomeEntered,
+            openNotificationsRequest = openNotificationsRequest,
+            ownerAppleLinkAvailable = true,
+        )
+    }
 }
