@@ -39,6 +39,8 @@ base64 -i "/chemin/AuthKey.p8" | gh secret set --env testflight ASC_API_KEY_P8_B
 
 Le Base64 reste aussi sensible que les fichiers d’origine. Conserver ces valeurs dans les secrets GitHub. Le workflow les décode dans des fichiers temporaires privés, utilise un trousseau dédié à l’exécution et installe le profil le temps de signer. Il retire le trousseau, le profil et les fichiers temporaires à la fin du job. [Signature iOS sur un runner macOS](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)
 
+Avant l’expiration du certificat ou du profil, renouveler les éléments de signature correspondants dans l’environnement GitHub. Le profil doit contenir le certificat utilisé par le fichier `.p12`.
+
 Définir `TESTFLIGHT_EXTERNAL_GROUP_IDS` dans les variables de l’environnement `testflight`. Y renseigner les identifiants des groupes externes de Sequo à diffuser, séparés par des espaces. Inscrire les nouveaux testeurs dans un groupe configuré. `TESTFLIGHT_WHAT_TO_TEST` permet de personnaliser les consignes en français pour une nouvelle version.
 
 ## Lancer et retrouver la bêta
