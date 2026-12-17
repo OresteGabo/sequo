@@ -4,26 +4,38 @@ on:
   push:
     branches: [beta]
   workflow_dispatch:
+    inputs:
+      existing_version:
+        description: Release version of an already uploaded build to distribute
+        type: string
+      existing_build:
+        description: Build number of an already uploaded build to distribute
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-testflight-${{ github.ref }}
-  cancel-in-progress: true
+  group: ios-testflight-delivery-sequo
+  cancel-in-progress: false
+
+env:
+  IOS_BUNDLE_ID: dev.orestegabo.sequo.Sequo
 
 jobs:
   upload:
+    if: >-
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') &&
+      inputs.existing_version == '' && inputs.existing_build == ''
     runs-on: macos-latest
+    environment: testflight
     timeout-minutes: 45
-    # Manual runs from other refs also upload to the same App Store Connect app.
-    concurrency:
-      group: ios-testflight-delivery-sequo
-      cancel-in-progress: false
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      build: ${{ steps.release.outputs.build }}
     env:
       IOS_PROJECT: iosApp/iosApp.xcodeproj
       IOS_SCHEME: iosApp
-      IOS_BUNDLE_ID: dev.orestegabo.sequo.Sequo
       IOS_TEAM_ID: V2BJSBRM66
 
     steps:
@@ -218,3 +230,66 @@ jobs:
         if: always()
         shell: bash
         run: bash scripts/testflight_ci_signing.sh cleanup
+
+  distribute:
+    needs: upload
+    if: >-
+      !cancelled() &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') &&
+      (needs.upload.result == 'success' ||
+       (needs.upload.result == 'skipped' && github.event_name == 'workflow_dispatch' &&
+        (inputs.existing_version != '' || inputs.existing_build != '')))
+    runs-on: macos-latest
+    timeout-minutes: 22
+    environment: testflight
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Submit for beta review and enable automatic notifications
+        shell: bash
+        env:
+          VERSION: ${{ needs.upload.outputs.version || inputs.existing_version }}
+          BUILD_NUMBER: ${{ needs.upload.outputs.build || inputs.existing_build }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          TESTFLIGHT_EXTERNAL_GROUP_IDS: ${{ vars.TESTFLIGHT_EXTERNAL_GROUP_IDS }}
+          TESTFLIGHT_WHAT_TO_TEST: ${{ vars.TESTFLIGHT_WHAT_TO_TEST }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$VERSION" || -z "$BUILD_NUMBER" ]]; then
+            echo 'Provide both existing_version and existing_build to resume an upload.' >&2
+            exit 1
+          fi
+          read -r -a group_ids <<< "$TESTFLIGHT_EXTERNAL_GROUP_IDS"
+          if [[ ${#group_ids[@]} -eq 0 ]]; then
+            echo 'Set TESTFLIGHT_EXTERNAL_GROUP_IDS in the testflight environment.' >&2
+            exit 1
+          fi
+          args=()
+          for group_id in "${group_ids[@]}"; do
+            args+=(--group-id "$group_id")
+          done
+          if [[ -z "$ASC_API_KEY_P8_BASE64" || ! "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ || -z "$ASC_ISSUER_ID" ]]; then
+            echo 'Configure the App Store Connect secrets in the testflight environment.' >&2
+            exit 1
+          fi
+          auth_dir=$(mktemp -d "$RUNNER_TEMP/sequo-testflight-review.XXXXXX")
+          trap 'rm -rf -- "$auth_dir"' EXIT
+          export ASC_KEY_PATH="$auth_dir/AuthKey_$ASC_KEY_ID.p8"
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+
+          key = ''.join(os.environ['ASC_API_KEY_P8_BASE64'].split())
+          Path(os.environ['ASC_KEY_PATH']).write_bytes(base64.b64decode(key, validate=True))
+          PY
+          unset ASC_API_KEY_P8_BASE64
+          notes=${TESTFLIGHT_WHAT_TO_TEST:-'Connectez-vous avec Google et testez les marchés, les boutiques, le panier, les options de livraison, le suivi des commandes et les réglages. Pour essayer une commande, choisissez un article éligible et simulez le paiement de test.'}
+          python3 scripts/distribute_testflight_build.py \
+            --bundle-id "$IOS_BUNDLE_ID" --marketing-version "$VERSION" --build "$BUILD_NUMBER" \
+            "${args[@]}" --locale fr-FR --what-to-test "$notes" | tee -a "$GITHUB_STEP_SUMMARY"

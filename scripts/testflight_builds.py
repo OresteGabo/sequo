@@ -117,7 +117,7 @@ class AppStoreConnect:
             auth = subprocess.check_output(
                 ["xcrun", "altool", "--generate-jwt", "--api-key", key_id,
                  "--api-issuer", issuer, "--p8-file-path", key_path],
-                stderr=subprocess.DEVNULL, text=True, timeout=30,
+                stderr=subprocess.STDOUT, text=True, timeout=30,
             )
         except (OSError, UnicodeError, subprocess.SubprocessError):
             raise PreflightError("Could not generate an App Store Connect JWT with altool.") from None
