@@ -27,7 +27,7 @@ jobs:
     if: >-
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') &&
       inputs.existing_version == '' && inputs.existing_build == ''
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     environment: testflight
     timeout-minutes: 45
     outputs:
@@ -239,7 +239,7 @@ jobs:
       (needs.upload.result == 'success' ||
        (needs.upload.result == 'skipped' && github.event_name == 'workflow_dispatch' &&
         (inputs.existing_version != '' || inputs.existing_build != '')))
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 22
     environment: testflight
     steps:
