@@ -36,7 +36,10 @@ import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.logic.baseDelivery
 import dev.orestegabo.sequo.model.SequoProductListing
 import dev.orestegabo.sequo.model.SequoShop
+import dev.orestegabo.sequo.ui.catalog.CatalogLoadMore
+import dev.orestegabo.sequo.ui.catalog.CatalogPageSize
 import dev.orestegabo.sequo.ui.catalog.SequoShopCard
+import dev.orestegabo.sequo.ui.catalog.rememberCatalogBatchSize
 import dev.orestegabo.sequo.ui.components.CatalogFilterMenu
 import dev.orestegabo.sequo.ui.components.EmptyStateVisual
 import dev.orestegabo.sequo.ui.components.SequoEmptyState
@@ -137,6 +140,8 @@ internal fun MarketsContent(
         "Delivery" -> filteredShops.sortedBy { it.distanceKm?.let(::baseDelivery) ?: Int.MAX_VALUE }
         else -> filteredShops.sortedBy { it.distanceKm ?: Double.POSITIVE_INFINITY }
     }
+    val batchSize = rememberCatalogBatchSize(selectedTypeKey, browseMode, selectedArea, selectedSubcategory, selectedSort)
+    val visibleBatch = visibleShops.take(batchSize.intValue)
 
     MarketCategoryRail(catalog, selectedTypeKey, categoryScroll, onCategorySelected)
     MarketSortBar(
@@ -196,7 +201,7 @@ internal fun MarketsContent(
             },
         )
     }
-    visibleShops.forEach { shop ->
+    visibleBatch.forEach { shop ->
         SequoShopCard(
             shop = shop,
             selectedSubcategory = selectedSubcategory.takeUnless { it == "All" },
@@ -205,6 +210,7 @@ internal fun MarketsContent(
             onNegotiateClick = { product -> onProductSelected(SequoProductListing(shop, product)) },
         )
     }
+    CatalogLoadMore(visibleBatch.size, visibleShops.size, onLoadMore = { batchSize.intValue += CatalogPageSize })
 }
 
 @Composable
@@ -248,6 +254,8 @@ internal fun MarketShopDirectory(
         ("" to allCategoriesLabel)
     val allAreasLabel = appText(Res.string.market_all_areas)
     val visible = directory.shops
+    val batchSize = rememberCatalogBatchSize(area, categoryKey, onlyOpen, sort)
+    val visibleBatch = visible.take(batchSize.intValue)
     val hasFilters = area != null || categoryKey != null || onlyOpen
     val resetFilters = {
         area = null
@@ -341,8 +349,11 @@ internal fun MarketShopDirectory(
                 onAction = if (hasFilters) resetFilters else null,
             )
         }
-        items(visible, key = { shop -> shop.marketKey }) { shop ->
+        items(visibleBatch, key = { shop -> shop.marketKey }) { shop ->
             MarketStorefrontCard(shop = shop, onClick = { onShopSelected(shop) })
+        }
+        if (visibleBatch.size < visible.size) item(key = "directory-load-more") {
+            CatalogLoadMore(visibleBatch.size, visible.size, onLoadMore = { batchSize.intValue += CatalogPageSize })
         }
     }
 }

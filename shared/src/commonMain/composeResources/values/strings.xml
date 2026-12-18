@@ -378,6 +378,11 @@
     <string name="food_preparation_note_summary">Preparation note · {note}</string>
     <string name="catalog_shop_not_accepting_orders">This shop is not accepting orders</string>
     <string name="catalog_shop_unavailable">Shop unavailable</string>
+    <string name="catalog_load_more">Load more</string>
+    <string name="catalog_loading_more">Loading more…</string>
+    <string name="catalog_retry_page">Try again</string>
+    <string name="catalog_load_more_error">Couldn’t load the next page.</string>
+    <string name="catalog_results_shown">{shown} of {total} shown</string>
     <string name="catalog_shop_unavailable_detail">Refresh the directory to find shops that are still visible.</string>
     <string name="catalog_shop_reference">Shop reference · {reference}</string>
     <string name="catalog_product_reference">Product reference · {reference}</string>

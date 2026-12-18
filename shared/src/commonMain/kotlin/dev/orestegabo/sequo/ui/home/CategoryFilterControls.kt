@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,11 +62,16 @@ import dev.orestegabo.sequo.core.catalog.CategoryBrowseFilters
 import dev.orestegabo.sequo.core.catalog.CategoryBrowseSort
 import dev.orestegabo.sequo.feature.settings.appCatalogText
 import dev.orestegabo.sequo.feature.settings.appText
+import dev.orestegabo.sequo.ui.components.SequoErrorKind
+import dev.orestegabo.sequo.ui.components.SequoErrorPanel
 import sequo.shared.generated.resources.*
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CategoryFilterControls(
-    choices: CategoryBrowseChoices,
+    choices: CategoryBrowseChoices?,
+    choicesFailed: Boolean,
+    onOpenFilters: () -> Unit,
     filters: CategoryBrowseFilters,
     sort: CategoryBrowseSort,
     onFiltersChanged: (CategoryBrowseFilters) -> Unit,
@@ -80,7 +86,10 @@ internal fun CategoryFilterControls(
 
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(
-            onClick = { showFilters = true },
+            onClick = {
+                onOpenFilters()
+                showFilters = true
+            },
             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
         ) {
@@ -119,7 +128,15 @@ internal fun CategoryFilterControls(
         }
     }
 
-    if (showFilters) CategoryFilterSheet(
+    if (showFilters && choices == null) {
+        ModalBottomSheet(onDismissRequest = { showFilters = false }) {
+            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                if (choicesFailed) {
+                    SequoErrorPanel(SequoErrorKind.Server, onRetry = onOpenFilters)
+                } else CircularProgressIndicator()
+            }
+        }
+    } else if (showFilters && choices != null) CategoryFilterSheet(
         choices = choices,
         filters = filters,
         onDismiss = { showFilters = false },

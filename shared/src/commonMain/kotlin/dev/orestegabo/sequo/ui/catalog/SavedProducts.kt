@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -42,6 +45,7 @@ internal fun SavedProductsContent(
     onBrowse: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var batchSize by rememberCatalogBatchSize()
     val offerIds = LocalProductFavorites.current?.offerIds.orEmpty()
     val products = remember(catalog, offerIds) {
         val available = catalog.products.associateBy { it.product.id }
@@ -72,7 +76,7 @@ internal fun SavedProductsContent(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(products, key = { it.product.id }) { listing ->
+        items(products.take(batchSize), key = { it.product.id }) { listing ->
             FlashProductCard(
                 shop = listing.shop,
                 product = listing.product,
@@ -81,6 +85,15 @@ internal fun SavedProductsContent(
                 onProductClick = { onProductSelected(listing) },
                 uniformHeight = true,
             )
+        }
+        if (batchSize < products.size) {
+            item(key = "favorites-load-more", span = { GridItemSpan(maxLineSpan) }) {
+                CatalogLoadMore(
+                    shown = batchSize,
+                    total = products.size,
+                    onLoadMore = { batchSize += CatalogPageSize },
+                )
+            }
         }
     }
 }
