@@ -378,6 +378,11 @@
     <string name="food_preparation_note_summary">Note de préparation · {note}</string>
     <string name="catalog_shop_not_accepting_orders">Cette boutique ne prend pas de commandes</string>
     <string name="catalog_shop_unavailable">Boutique indisponible</string>
+    <string name="catalog_load_more">Afficher plus</string>
+    <string name="catalog_loading_more">Chargement…</string>
+    <string name="catalog_retry_page">Réessayer</string>
+    <string name="catalog_load_more_error">Impossible de charger la page suivante.</string>
+    <string name="catalog_results_shown">{shown} sur {total} affichés</string>
     <string name="catalog_shop_unavailable_detail">Actualisez l’annuaire pour retrouver les boutiques qui sont encore visibles.</string>
     <string name="catalog_shop_reference">Référence boutique · {reference}</string>
     <string name="catalog_product_reference">Référence produit · {reference}</string>

@@ -22,11 +22,34 @@ import kotlinx.serialization.Serializable
 internal class CatalogApiClient(
     private val httpClient: HttpClient = createSequoHttpClient(),
 ) {
-    suspend fun home(category: String? = null, subcategory: String? = null): CatalogSnapshot {
+    suspend fun home(category: String? = null, subcategory: String? = null): CatalogSnapshot =
+        loadHome(category = category, subcategory = subcategory)
+
+    suspend fun homePreview(): CatalogSnapshot = loadHome(preview = true)
+
+    suspend fun productPage(
+        limit: Int,
+        offset: Int,
+        category: String? = null,
+        merchantId: String? = null,
+    ): CatalogSnapshot = loadHome(category = category, merchantId = merchantId, limit = limit, offset = offset)
+
+    private suspend fun loadHome(
+        category: String? = null,
+        subcategory: String? = null,
+        merchantId: String? = null,
+        preview: Boolean = false,
+        limit: Int? = null,
+        offset: Int? = null,
+    ): CatalogSnapshot {
         val response = httpClient.get("/api/catalog/home") {
             url {
                 category?.let { parameters.append("category", it) }
                 subcategory?.let { parameters.append("subcategory", it) }
+                merchantId?.let { parameters.append("merchantId", it) }
+                if (preview) parameters.append("preview", "true")
+                limit?.let { parameters.append("limit", it.toString()) }
+                offset?.let { parameters.append("offset", it.toString()) }
             }
         }.body<CommerceHomeResponse>()
 
@@ -69,6 +92,8 @@ internal data class CatalogSnapshot(
     val shops: List<SequoShop>,
     val products: List<SequoProductListingRecord>,
     val promotions: List<SequoPromo>,
+    val isPreview: Boolean = false,
+    val productPage: CatalogProductPage? = null,
 ) {
     val defaultCategoryKey: String = categories.firstOrNull()?.key.orEmpty()
 
@@ -97,6 +122,9 @@ internal data class CatalogSnapshot(
     }
 }
 
+@Serializable
+internal data class CatalogProductPage(val total: Int, val nextOffset: Int? = null)
+
 internal data class SequoProductListingRecord(
     val shop: SequoShop?,
     val product: SequoProduct,
@@ -110,6 +138,8 @@ private data class CommerceHomeResponse(
     val merchants: List<MerchantStorefrontResponse> = emptyList(),
     val products: List<CatalogProductResponse> = emptyList(),
     val promotions: List<CatalogPromotionResponse> = emptyList(),
+    val preview: Boolean = false,
+    val productPage: CatalogProductPage? = null,
 )
 
 @Serializable
@@ -180,12 +210,18 @@ private data class CatalogPromotionResponse(
 
 private fun CommerceHomeResponse.toCatalogSnapshot(): CatalogSnapshot {
     val mappedCategories = categories.map { it.toShopType() }
-    val mappedShops = merchants.map { it.toShop() }
+    val mappedProducts = products.map { it.toProduct() }
+    val pagedProductsByMerchant = if (preview || productPage != null) {
+        mappedProducts.filter { it.merchantId != null }.groupBy { it.merchantId }
+    } else null
+    val mappedShops = merchants.map { merchant ->
+        val shop = merchant.toShop()
+        if (pagedProductsByMerchant == null) shop else shop.copy(products = pagedProductsByMerchant[shop.id].orEmpty())
+    }
     val shopsByProductId = mappedShops
         .flatMap { shop -> shop.products.mapNotNull { product -> product.id.takeIf { it.isNotBlank() }?.let { it to shop } } }
         .toMap()
-    val listings = products.map { product ->
-        val mappedProduct = product.toProduct()
+    val listings = products.zip(mappedProducts) { product, mappedProduct ->
         SequoProductListingRecord(
             shop = shopsByProductId[mappedProduct.id],
             product = mappedProduct,
@@ -212,6 +248,8 @@ private fun CommerceHomeResponse.toCatalogSnapshot(): CatalogSnapshot {
         shops = mappedShops,
         products = listings,
         promotions = mappedPromotions,
+        isPreview = preview,
+        productPage = productPage,
     )
 }
 

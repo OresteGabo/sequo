@@ -16,6 +16,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.runBlocking
@@ -29,14 +30,61 @@ class CatalogApiClientTest {
       "products":[$globalProducts]
     }"""
     private suspend fun <T> withCatalog(payload: String, test: suspend (CatalogApiClient) -> T): T =
-        withCatalog({ payload }, test)
+        withCatalog({ payload }, test = test)
 
-    private suspend fun <T> withCatalog(payload: () -> String, test: suspend (CatalogApiClient) -> T): T {
+    private suspend fun <T> withCatalog(
+        payload: () -> String,
+        verifyRequest: (Url) -> Unit = {},
+        test: suspend (CatalogApiClient) -> T,
+    ): T {
         val http = HttpClient(MockEngine { request ->
             assertEquals("/api/catalog/home", request.url.encodedPath)
+            verifyRequest(request.url)
             respond(payload(), HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
         }) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } }
         return try { test(CatalogApiClient(http)) } finally { http.close() }
+    }
+
+    @Test fun compactPageRequestsTwelveOffersAndJoinsItsMerchantMetadataInServerOrder() = runBlocking {
+        val secondProduct = product.replace("product-new", "product-second")
+        val compactPage = response(merchantProducts = "", globalProducts = "$secondProduct,$product")
+            .dropLast(1) + ""","productPage":{"total":26,"nextOffset":24}}"""
+        withCatalog(
+            payload = { compactPage },
+            verifyRequest = { url ->
+                assertEquals("footwear", url.parameters["category"])
+                assertEquals("12", url.parameters["limit"])
+                assertEquals("12", url.parameters["offset"])
+            },
+        ) { client ->
+            val catalog = client.productPage(limit = 12, offset = 12, category = "footwear")
+            val expected = listOf("product-second", "product-new")
+            assertEquals(expected, catalog.products.map { it.product.id })
+            assertEquals(expected, catalog.shops.single().products.map { it.id })
+            assertSame(catalog.shops.single(), catalog.products.first().shop)
+            assertEquals(26, catalog.productPage?.total)
+            assertEquals(24, catalog.productPage?.nextOffset)
+        }
+    }
+
+    @Test fun homePreviewJoinsCompactPromotionsAndRecognizesTheOldServerResponse() = runBlocking {
+        val compactPreview = response(merchantProducts = "").dropLast(1) +
+            ""","preview":true,"promotions":[{"id":"promo-new","headline":"Offer","title":"Gourde","subtitle":"Today","productId":"product-new"}]}"""
+        withCatalog(
+            payload = { compactPreview },
+            verifyRequest = { url -> assertEquals("true", url.parameters["preview"]) },
+        ) { client ->
+            val catalog = client.homePreview()
+            assertTrue(catalog.isPreview)
+            assertSame(catalog.shops.single(), catalog.promotions.single().shop)
+            assertEquals("product-new", catalog.promotions.single().product.id)
+        }
+        withCatalog(response()) { client ->
+            val catalog = client.homePreview()
+            assertFalse(catalog.isPreview)
+            assertNull(catalog.productPage)
+            assertSame(catalog.shops.single(), catalog.products.single().shop)
+        }
     }
 
     @Test fun missingPriceIsDistinguishedFromAnExplicitZeroForSearchSorting() = runBlocking {

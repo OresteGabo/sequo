@@ -18,7 +18,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -31,6 +33,9 @@ import dev.orestegabo.sequo.core.catalog.HomeShoppingNeed
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.model.SequoProductListing
+import dev.orestegabo.sequo.ui.catalog.CatalogLoadMore
+import dev.orestegabo.sequo.ui.catalog.CatalogPageSize
+import dev.orestegabo.sequo.ui.catalog.rememberCatalogBatchSize
 import dev.orestegabo.sequo.ui.components.EmptyStateVisual
 import dev.orestegabo.sequo.ui.components.SequoEmptyState
 import org.jetbrains.compose.resources.StringResource
@@ -103,6 +108,7 @@ internal fun HomeShoppingCollectionResults(
     onBrowse: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var batchSize by rememberCatalogBatchSize()
     LazyVerticalGrid(
         columns = GridCells.Adaptive(154.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
         modifier = modifier.fillMaxSize(),
@@ -132,7 +138,7 @@ internal fun HomeShoppingCollectionResults(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            items(listings, key = { it.product.id }) { listing ->
+            items(listings.take(batchSize), key = { it.product.id }) { listing ->
                 FlashProductCard(
                     shop = listing.shop,
                     product = listing.product,
@@ -140,6 +146,15 @@ internal fun HomeShoppingCollectionResults(
                     onNegotiateClick = { onProductSelected(listing) },
                     onProductClick = { onProductSelected(listing) },
                 )
+            }
+            if (batchSize < listings.size) {
+                item(key = "collection-load-more", span = { GridItemSpan(maxLineSpan) }) {
+                    CatalogLoadMore(
+                        shown = batchSize,
+                        total = listings.size,
+                        onLoadMore = { batchSize += CatalogPageSize },
+                    )
+                }
             }
         }
     }

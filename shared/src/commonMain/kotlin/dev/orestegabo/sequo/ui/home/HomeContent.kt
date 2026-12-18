@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -41,8 +43,15 @@ import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.model.SequoProductListing
 import dev.orestegabo.sequo.model.SequoSection
 import dev.orestegabo.sequo.ui.catalog.ShopSummaryRow
+import dev.orestegabo.sequo.ui.catalog.CatalogItems
+import dev.orestegabo.sequo.ui.catalog.CatalogLoadMore
+import dev.orestegabo.sequo.ui.catalog.CatalogPageSize
+import dev.orestegabo.sequo.ui.catalog.CatalogPagingState
+import dev.orestegabo.sequo.ui.catalog.rememberCatalogBatchSize
 import dev.orestegabo.sequo.ui.components.EmptyStateVisual
 import dev.orestegabo.sequo.ui.components.SequoEmptyState
+import dev.orestegabo.sequo.ui.components.SequoErrorKind
+import dev.orestegabo.sequo.ui.components.SequoErrorPanel
 import kotlinx.coroutines.launch
 import sequo.shared.generated.resources.*
 
@@ -59,11 +68,25 @@ internal class HomeBrowseState(
     var sort by mutableStateOf(CategoryBrowseSort.Featured)
 }
 
+internal class HomeCategoryData {
+    val featured = CatalogPagingState<SequoProductListing> { it.product.id }
+    val complete = CatalogPagingState<SequoProductListing> { it.product.id }
+    var detailsRequested by mutableStateOf(false)
+        private set
+
+    fun requestDetails() {
+        if (detailsRequested) complete.loadMore() else detailsRequested = true
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HomeContent(
     catalog: CatalogSnapshot,
     browse: HomeBrowseState,
+    categoryData: HomeCategoryData,
+    loadCategoryPage: suspend (category: String, offset: Int) -> CatalogItems<SequoProductListing>,
+    loadCompleteCategory: suspend (String) -> List<SequoProductListing>,
     onDestinationSelected: (SequoSection) -> Unit,
     onOpenMarketCategory: (String) -> Unit,
     onAddProduct: (String) -> Unit,
@@ -76,6 +99,29 @@ internal fun HomeContent(
 ) {
     val expandedCategory = browse.categoryKey?.takeIf { key -> catalog.categories.any { it.key == key } }
     val selectedTypeKey = expandedCategory ?: catalog.defaultCategoryKey
+    val canPage = catalog.isPreview && expandedCategory != null
+    val useFeaturedPages = canPage && browse.filters.activeCount == 0 && browse.sort == CategoryBrowseSort.Featured
+    if (canPage) {
+        val category = requireNotNull(expandedCategory)
+        if (useFeaturedPages) {
+            categoryData.featured.Load { offset -> loadCategoryPage(category, offset) }
+        }
+        if (categoryData.detailsRequested || !useFeaturedPages) {
+            categoryData.complete.Load {
+                val items = loadCompleteCategory(category)
+                CatalogItems(items, items.size)
+            }
+        }
+    }
+    val page = categoryData.featured.page
+    val complete = categoryData.complete.page
+    val pending = when {
+        useFeaturedPages -> categoryData.featured
+        canPage -> categoryData.complete
+        else -> null
+    }
+    val showFirstPageStatus = pending != null && pending.page == null
+    val batchSize = rememberCatalogBatchSize(expandedCategory, browse.filters, browse.sort)
     // Record new usage for future visits without moving a category under the current tap.
     val usageAtEntry = remember { categoryUsage.toMap() }
     val orderedTypes = personalizedShopTypes(catalog.categories, usageAtEntry, pinnedCategoryKeys)
@@ -93,14 +139,19 @@ internal fun HomeContent(
             maxWidth < 350.dp -> 1
             else -> 2
         }
-        val listings = remember(catalog, expandedCategory) {
-            expandedCategory?.let(catalog::categoryListings).orEmpty()
+        val listings = remember(catalog, expandedCategory, canPage, complete) {
+            if (canPage) complete?.items.orEmpty() else expandedCategory?.let(catalog::categoryListings).orEmpty()
         }
-        val choices = remember(listings) { categoryBrowseChoices(listings) }
+        val choices = remember(canPage, complete, listings) {
+            if (canPage && complete == null) null else categoryBrowseChoices(listings)
+        }
         val filtered = remember(listings, browse.filters, browse.sort) {
             filterCategoryListings(listings, browse.filters, browse.sort)
         }
-        val rows = remember(filtered, columns) { filtered.chunked(columns) }
+        val visible = if (useFeaturedPages) page?.items.orEmpty() else filtered.take(batchSize.intValue)
+        val resultCount = if (useFeaturedPages) page?.total else filtered.size.takeUnless { showFirstPageStatus }
+        val rows = remember(visible, columns) { visible.chunked(columns) }
+        val hasMore = if (useFeaturedPages) page?.nextOffset != null else visible.size < filtered.size
         val selectedShops = remember(catalog, selectedTypeKey, expandedCategory) {
             if (expandedCategory == null) catalog.shopsForCategory(selectedTypeKey) else emptyList()
         }
@@ -131,6 +182,8 @@ internal fun HomeContent(
                     if (expandedCategory != null) {
                         CategoryFilterControls(
                             choices = choices,
+                            choicesFailed = canPage && categoryData.complete.failed,
+                            onOpenFilters = { if (canPage) categoryData.requestDetails() },
                             filters = browse.filters,
                             sort = browse.sort,
                             onFiltersChanged = {
@@ -172,9 +225,12 @@ internal fun HomeContent(
                         CategoryResultGrid(
                             title = appCatalogText(selectedType.title),
                             rows = rows,
-                            resultCount = filtered.size,
+                            resultCount = resultCount,
                             columns = columns,
                             listState = browse.resultsState,
+                            firstPagePending = showFirstPageStatus,
+                            firstPageFailed = pending?.failed == true,
+                            onRetry = { pending?.loadMore() },
                             hasFilters = browse.filters.activeCount > 0,
                             onEmptyAction = {
                                 if (browse.filters.activeCount > 0) {
@@ -185,6 +241,21 @@ internal fun HomeContent(
                             onAddProduct = onAddProduct,
                             onProductSelected = onProductSelected,
                             modifier = Modifier.weight(1f),
+                            footer = if (hasMore && resultCount != null) {
+                                {
+                                    CatalogLoadMore(
+                                        shown = visible.size,
+                                        total = resultCount,
+                                        loading = useFeaturedPages && categoryData.featured.loading,
+                                        failed = useFeaturedPages && categoryData.featured.failed,
+                                        onLoadMore = {
+                                            if (useFeaturedPages) categoryData.featured.loadMore()
+                                            else batchSize.intValue += CatalogPageSize
+                                        },
+                                        modifier = Modifier.padding(horizontal = SequoDesign.ScreenGutter),
+                                    )
+                                }
+                            } else null,
                         )
                     }
                 }
@@ -236,14 +307,18 @@ internal fun HomeContent(
 private fun CategoryResultGrid(
     title: String,
     rows: List<List<SequoProductListing>>,
-    resultCount: Int,
+    resultCount: Int?,
     columns: Int,
     listState: LazyListState,
+    firstPagePending: Boolean,
+    firstPageFailed: Boolean,
+    onRetry: () -> Unit,
     hasFilters: Boolean,
     onEmptyAction: () -> Unit,
     onAddProduct: (String) -> Unit,
     onProductSelected: (SequoProductListing) -> Unit,
     modifier: Modifier = Modifier,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     LazyColumn(
         state = listState,
@@ -256,7 +331,7 @@ private fun CategoryResultGrid(
                 Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
+                if (resultCount != null) Text(
                     title,
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleLarge,
@@ -270,7 +345,12 @@ private fun CategoryResultGrid(
                 )
             }
         }
-        if (rows.isEmpty()) item(key = "category-empty") {
+        if (firstPagePending) item(key = "category-page-status") {
+            Box(Modifier.fillMaxWidth().padding(SequoDesign.ScreenGutter), contentAlignment = Alignment.Center) {
+                if (firstPageFailed) SequoErrorPanel(SequoErrorKind.Server, onRetry = onRetry)
+                else CircularProgressIndicator()
+            }
+        } else if (rows.isEmpty()) item(key = "category-empty") {
             Box(Modifier.padding(horizontal = SequoDesign.ScreenGutter)) {
                 SequoEmptyState(
                     visual = EmptyStateVisual.Catalog,
@@ -302,5 +382,6 @@ private fun CategoryResultGrid(
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+        if (footer != null) item(key = "category-load-more") { footer() }
     }
 }

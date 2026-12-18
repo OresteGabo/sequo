@@ -19,6 +19,9 @@ import dev.orestegabo.sequo.feature.settings.appText
 import sequo.shared.generated.resources.*
 import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequo.model.SequoProductListing
+import dev.orestegabo.sequo.ui.catalog.CatalogLoadMore
+import dev.orestegabo.sequo.ui.catalog.CatalogPageSize
+import dev.orestegabo.sequo.ui.catalog.rememberCatalogBatchSize
 import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -56,6 +59,7 @@ internal fun CatalogSearchContent(
     val hasDistances = rawMatches.any { it.searchDistance() != null }
     val effectiveSort = if (sort == SearchResultSort.Nearest && !hasDistances) SearchResultSort.Relevance else sort
     val matches = remember(rawMatches, query, filter, effectiveSort) { rawMatches.refineSearchResults(query, filter, effectiveSort) }
+    var batchSize by rememberCatalogBatchSize(query, filter, effectiveSort)
     if (!searching && !searchFailed && rawMatches.isNotEmpty()) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             SearchOfferFilter.entries.forEachIndexed { index, option ->
@@ -126,28 +130,41 @@ internal fun CatalogSearchContent(
         )
         else -> {
             // Global price/distance order must not be rearranged by cross-shop family grouping.
-            val groups = if (effectiveSort == SearchResultSort.Relevance) matches.sharedProductGroups() else listOf(matches)
-            groups.forEach { group ->
+            val groups = remember(matches, effectiveSort) {
+                if (effectiveSort == SearchResultSort.Relevance) matches.sharedProductGroups() else listOf(matches)
+            }
+            var remaining = batchSize
+            for (group in groups) {
+                if (remaining == 0) break
+                val visibleGroup = group.take(remaining)
+                remaining -= visibleGroup.size
                 val shops = group.map { it.product.merchantId ?: it.shop.name }.distinct().size
                 if (shops > 1 && group.first().product.productReference != null && group.all { it.product.productReference?.id == group.first().product.productReference?.id }) {
                     Text(group.first().product.productReference!!.name + " · " + shops + if (french) " boutiques" else " shops",
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
-                group.chunked(2).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { listing ->
-                            FlashProductCard(
-                                shop = listing.shop, product = listing.product,
-                                onAddProduct = onAddProduct,
-                                onNegotiateClick = { onProductSelected(listing) },
-                                onProductClick = { onProductSelected(listing) },
-                                modifier = Modifier.weight(1f),
-                            )
+                visibleGroup.chunked(2).forEach { row ->
+                    key(row.first().product.id) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            row.forEach { listing ->
+                                FlashProductCard(
+                                    shop = listing.shop, product = listing.product,
+                                    onAddProduct = onAddProduct,
+                                    onNegotiateClick = { onProductSelected(listing) },
+                                    onProductClick = { onProductSelected(listing) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
+            CatalogLoadMore(
+                shown = batchSize.coerceAtMost(matches.size),
+                total = matches.size,
+                onLoadMore = { batchSize += CatalogPageSize },
+            )
         }
     }
 }

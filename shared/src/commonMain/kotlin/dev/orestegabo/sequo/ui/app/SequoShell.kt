@@ -33,6 +33,7 @@ import dev.orestegabo.sequo.core.catalog.CatalogSnapshot
 import dev.orestegabo.sequo.core.catalog.HomeShoppingCollection
 import dev.orestegabo.sequo.core.catalog.HomeShoppingNeed
 import dev.orestegabo.sequo.core.catalog.WeeklyMarketRanking
+import dev.orestegabo.sequo.core.catalog.categoryListings
 import dev.orestegabo.sequo.core.catalog.homeShoppingCollections
 import dev.orestegabo.sequo.feature.auth.AdminLoginRequestsScreen
 import dev.orestegabo.sequo.feature.auth.ForegroundAdminApprovalState
@@ -128,7 +129,8 @@ internal fun SequoShell(
     var selectedProductListing by remember { mutableStateOf<SequoProductListing?>(null) }
     var notificationThread by remember(cartOwner) { mutableStateOf<BargainingThread?>(null) }
     var cartLineToRechoose by remember(cartOwner) { mutableStateOf<CartLine?>(null) }
-    var catalogState by remember { mutableStateOf<CatalogUiState>(CatalogUiState.Loading) }
+    var homeCatalogState by remember { mutableStateOf<CatalogUiState>(CatalogUiState.Loading) }
+    var loadedCatalogState by remember { mutableStateOf<CatalogUiState?>(null) }
     var catalogReload by remember { mutableStateOf<Job?>(null) }
     var notificationUnreadCount by remember { mutableStateOf(defaultNotificationUnreadCount()) }
     val catalogClient = remember { CatalogApiClient() }
@@ -193,7 +195,7 @@ internal fun SequoShell(
     fun updateCart(
         lineId: String? = null,
         revealCartOnFailure: Boolean = true,
-        onProductUnavailable: (() -> Unit)? = null,
+        onProductUnavailable: (suspend () -> Boolean)? = null,
         change: suspend (String) -> CartSnapshot,
     ) {
         scope.launch {
@@ -211,11 +213,11 @@ internal fun SequoShell(
                     } catch (_: Exception) {
                         cartLineErrors[lineId] = true
                     }
-                } else if (purchaseProblem != null && onProductUnavailable != null) {
-                    onProductUnavailable()
                 } else if (lineId != null) {
                     cartLineErrors[lineId] = true
                 } else {
+                    if (purchaseProblem != null && onProductUnavailable?.invoke() == true) return@launch
+                    if (latestCartOwner != cartOwner) return@launch
                     cartFailed = true
                     if (revealCartOnFailure) {
                         closeProductDetails()
@@ -263,18 +265,29 @@ internal fun SequoShell(
         }
     }
 
+    val activeShoppingNeed = shoppingPage?.takeIf { it.origin == currentDestination }?.need
+    val needsCompleteCatalog = searchVisible || favoritesVisible || activeShoppingNeed != null ||
+        currentDestination == SequoSection.Markets
+    val homeSnapshot = (homeCatalogState as? CatalogUiState.Ready)?.snapshot
+    val supportsCatalogPaging = homeSnapshot?.isPreview == true
+    val completeCatalogState = if (supportsCatalogPaging) {
+        loadedCatalogState ?: CatalogUiState.Loading
+    } else homeCatalogState
+    val catalogState = if (needsCompleteCatalog) completeCatalogState else homeCatalogState
+    val catalogContext = (completeCatalogState as? CatalogUiState.Ready)?.snapshot ?: homeSnapshot
+    val shouldLoadCompleteCatalog = needsCompleteCatalog || productOpen ||
+        drawerState.targetValue == DrawerValue.Open ||
+        (!isGuest && currentDestination in listOf(SequoSection.Basket, SequoSection.Notifications))
+
     fun reloadCatalog() {
         catalogReload?.cancel()
         catalogReload = scope.launch {
-            catalogState = CatalogUiState.Loading
-            catalogState = try {
-                val snapshot = catalogClient.home()
+            homeCatalogState = CatalogUiState.Loading
+            loadedCatalogState = null
+            homeCatalogState = try {
+                val snapshot = catalogClient.homePreview()
                 if (selectedMarketTypeKey.isNotBlank() && snapshot.categories.none { it.key == selectedMarketTypeKey }) {
                     selectedMarketTypeKey = ""
-                }
-                val shopPage = marketPage as? MarketPage.Shop
-                if (shopPage != null && snapshot.shops.none { it.marketKey == shopPage.shopKey }) {
-                    marketPage = shopPage.directory ?: MarketPage.Discovery
                 }
                 CatalogUiState.Ready(snapshot)
             } catch (cancelled: CancellationException) {
@@ -287,15 +300,30 @@ internal fun SequoShell(
 
     fun openCatalogSearch() {
         searchVisible = true
-        reloadCatalog()
     }
 
     LaunchedEffect(Unit) {
         reloadCatalog()
     }
 
-    LaunchedEffect(currentDestination, catalogState) {
-        if (currentDestination != SequoSection.Markets || catalogState !is CatalogUiState.Ready) return@LaunchedEffect
+    LaunchedEffect(homeCatalogState, shouldLoadCompleteCatalog) {
+        if (!supportsCatalogPaging || !shouldLoadCompleteCatalog || loadedCatalogState != null) return@LaunchedEffect
+        loadedCatalogState = try {
+            CatalogUiState.Ready(catalogClient.home())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            CatalogUiState.Failed(catalogLoadError)
+        }
+    }
+
+    LaunchedEffect(currentDestination, completeCatalogState) {
+        val snapshot = (completeCatalogState as? CatalogUiState.Ready)?.snapshot ?: return@LaunchedEffect
+        if (currentDestination != SequoSection.Markets) return@LaunchedEffect
+        val shopPage = marketPage as? MarketPage.Shop
+        if (shopPage != null && snapshot.shops.none { it.marketKey == shopPage.shopKey }) {
+            marketPage = shopPage.directory ?: MarketPage.Discovery
+        }
         marketRanking = try {
             catalogClient.weeklyRanking()
         } catch (cancelled: CancellationException) {
@@ -321,7 +349,6 @@ internal fun SequoShell(
         }
     }
 
-    val activeShoppingNeed = shoppingPage?.takeIf { it.origin == currentDestination }?.need
     val ordersUseLocalHeader = currentDestination == SequoSection.Orders && !isGuest && currentUser != null &&
         !searchVisible && !favoritesVisible && !productOpen && activeShoppingNeed == null
     val cartPageVisible = currentDestination == SequoSection.Basket &&
@@ -360,12 +387,11 @@ internal fun SequoShell(
         )
     }
 
-    val shoppingCollections = remember(catalogState) {
-        (catalogState as? CatalogUiState.Ready)?.snapshot?.homeShoppingCollections().orEmpty()
+    val shoppingCollections = remember(completeCatalogState) {
+        (completeCatalogState as? CatalogUiState.Ready)?.snapshot?.homeShoppingCollections().orEmpty()
     }
-    val productsById = remember(catalogState) {
-        (catalogState as? CatalogUiState.Ready)?.snapshot?.products.orEmpty()
-            .associate { it.product.id to it.product }
+    val productsById = remember(catalogContext) {
+        catalogContext?.products.orEmpty().associate { it.product.id to it.product }
     }
     val marketPageOpen = currentDestination == SequoSection.Markets && marketPage != MarketPage.Discovery
     val activeMarketShop = (marketPage as? MarketPage.Shop)?.let { page ->
@@ -461,7 +487,7 @@ internal fun SequoShell(
         drawerContent = {
             SequoNavigationDrawer(
                 drawerState = drawerState,
-                catalogState = catalogState,
+                catalogState = completeCatalogState,
                 shoppingCollections = shoppingCollections,
                 selectedNeed = activeShoppingNeed,
                 onShoppingNeedSelected = { need ->
@@ -559,9 +585,9 @@ internal fun SequoShell(
                     onDestinationSelected = ::navigateTo,
                     selectedProductListing = selectedProductListing,
                     notificationThread = notificationThread,
-                    loadProduct = catalogClient::product,
-                    loadShop = catalogClient::shop,
-                    loadOffersByReference = catalogClient::offersByPublicReference,
+                    catalogClient = catalogClient,
+                    catalogContext = catalogContext,
+                    homeSnapshot = homeSnapshot,
                     previousCartLine = cartLineToRechoose,
                     onProductSelected = { listing ->
                         notificationThread = null
@@ -575,7 +601,7 @@ internal fun SequoShell(
                             BasketContent(
                                 onBrowse = { openCatalog() },
                                 cart = cart,
-                                catalog = (catalogState as? CatalogUiState.Ready)?.snapshot,
+                                catalog = catalogContext,
                                 busy = cartBusy,
                                 pendingLineIds = cartLineOperations.keys.toSet(),
                                 failedLineIds = cartLineErrors.keys.toSet(),
@@ -753,14 +779,27 @@ internal fun SequoShell(
                     onAddProduct = { productId ->
                         if (isGuest) onSignInRequested()
                         else {
-                            val record = (catalogState as? CatalogUiState.Ready)?.snapshot?.products
-                                ?.firstOrNull { it.product.id == productId }
-                            val listing = record?.shop?.let { SequoProductListing(it, record.product) }
-                            updateCart(onProductUnavailable = listing?.let { selected ->
-                                {
+                            val record = catalogContext?.products?.firstOrNull { it.product.id == productId }
+                            val cachedListing = record?.shop?.let { SequoProductListing(it, record.product) }
+                            updateCart(onProductUnavailable = {
+                                val listing = cachedListing ?: if (supportsCatalogPaging) {
+                                    try {
+                                        val product = catalogClient.product(productId)
+                                        val shop = product?.merchantId?.let { catalogClient.shop(it) }
+                                        if (product != null && shop != null) SequoProductListing(shop, product) else null
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                } else null
+                                if (listing != null && latestCartOwner == cartOwner) {
                                     cartLineToRechoose = null
-                                    selectedProductListing = selected
+                                    selectedProductListing = listing
                                     searchVisible = false
+                                    true
+                                } else {
+                                    false
                                 }
                             }) { saveProduct(it, productId, emptyList()) }
                         }
@@ -800,9 +839,9 @@ internal fun SequoContentStage(
     onDestinationSelected: (SequoSection) -> Unit,
     selectedProductListing: SequoProductListing?,
     notificationThread: BargainingThread?,
-    loadProduct: suspend (String) -> SequoProduct?,
-    loadShop: suspend (String) -> SequoShop?,
-    loadOffersByReference: suspend (String) -> List<SequoProductListing>,
+    catalogClient: CatalogApiClient,
+    catalogContext: CatalogSnapshot?,
+    homeSnapshot: CatalogSnapshot?,
     previousCartLine: CartLine?,
     onProductSelected: (SequoProductListing) -> Unit,
     onCloseProduct: () -> Unit,
@@ -866,8 +905,13 @@ internal fun SequoContentStage(
     val homeBrowse = remember(homeListState, homeResultsState, homeRailState) {
         HomeBrowseState(homeListState, homeResultsState, homeRailState)
     }
+    val homeCategory = remember(homeSnapshot, homeBrowse.categoryKey) { HomeCategoryData() }
+    val marketShopKey = (marketPage as? MarketPage.Shop)?.shopKey
+    val storefrontPager = remember(homeSnapshot, marketShopKey) {
+        CatalogPagingState<SequoProductListing> { it.product.id }
+    }
     val catalog = (catalogState as? CatalogUiState.Ready)?.snapshot
-    val needsCatalog = shoppingNeed != null ||
+    val needsCatalog = favoritesVisible || shoppingNeed != null ||
         currentDestination == SequoSection.Home || currentDestination == SequoSection.Markets
     if (searchVisible) {
         SequoScreenColumn(modifier = modifier) {
@@ -879,7 +923,7 @@ internal fun SequoContentStage(
                 failed = catalogState is CatalogUiState.Failed,
                 onReload = onReloadCatalog,
                 onAddProduct = onAddProduct,
-                loadOffersByReference = loadOffersByReference,
+                loadOffersByReference = catalogClient::offersByPublicReference,
                 onProductSelected = onProductSelected,
                 onClearQuery = { searchQuery = "" },
                 onBrowse = { onCloseSearch(); onDestinationSelected(SequoSection.Markets) },
@@ -890,14 +934,14 @@ internal fun SequoContentStage(
             ProductDetailContent(
                 listing = selectedProductListing,
                 notificationThread = notificationThread,
-                loadProduct = loadProduct,
-                loadShop = loadShop,
+                loadProduct = catalogClient::product,
+                loadShop = catalogClient::shop,
                 onBargainingEligibilityChanged = onReloadCatalog,
-                categoryTitles = catalog?.categories.orEmpty().associate { it.key to it.title },
+                categoryTitles = catalogContext?.categories.orEmpty().associate { it.key to it.title },
                 previousCartLine = previousCartLine,
                 onCloseProduct = onCloseProduct,
                 onAddCustomized = onAddCustomized,
-                allShops = catalog?.shops.orEmpty(),
+                allShops = catalogContext?.shops.orEmpty(),
                 onAddProduct = onAddProduct,
                 onProductSelected = onProductSelected,
                 bargainingRepository = bargainingRepository,
@@ -917,13 +961,15 @@ internal fun SequoContentStage(
             )
         }
     } else if (favoritesVisible && catalog != null) {
-        SavedProductsContent(
-            catalog = catalog,
-            onAddProduct = onAddProduct,
-            onProductSelected = onProductSelected,
-            onBrowse = { onDestinationSelected(SequoSection.Markets) },
-            modifier = modifier,
-        )
+        browseScrollStates.SaveableStateProvider("favorites") {
+            SavedProductsContent(
+                catalog = catalog,
+                onAddProduct = onAddProduct,
+                onProductSelected = onProductSelected,
+                onBrowse = { onDestinationSelected(SequoSection.Markets) },
+                modifier = modifier,
+            )
+        }
     } else if (shoppingNeed != null && catalog != null) {
         browseScrollStates.SaveableStateProvider("shopping-collection:${shoppingNeed.name}") {
             HomeShoppingCollectionResults(
@@ -947,22 +993,40 @@ internal fun SequoContentStage(
     } else if (currentDestination == SequoSection.Markets && catalog != null && marketPage is MarketPage.Shop) {
         val shop = catalog.shops.firstOrNull { it.marketKey == marketPage.shopKey }
         if (shop != null) browseScrollStates.SaveableStateProvider("market-store:${shop.marketKey}") {
-            MarketShopCatalog(shop, loadShop, onAddProduct, onProductSelected, onReloadCatalog, modifier)
+            MarketShopCatalog(
+                cachedShop = shop,
+                pager = storefrontPager,
+                loadShop = catalogClient::shop,
+                loadPage = if (homeSnapshot?.isPreview == true) {
+                    { id, offset -> catalogClient.productPage(CatalogPageSize, offset, merchantId = id).toPagedListings() }
+                } else null,
+                onAddProduct = onAddProduct,
+                onProductSelected = onProductSelected,
+                onReload = onReloadCatalog,
+                modifier = modifier,
+            )
         }
-    } else if (currentDestination == SequoSection.Home && catalog != null && catalog.products.isNotEmpty()) {
-        HomeContent(
-            catalog = requireNotNull(catalog),
-            browse = homeBrowse,
-            modifier = modifier,
-            onDestinationSelected = onDestinationSelected,
-            onOpenMarketCategory = onOpenMarketCategory,
-            onAddProduct = onAddProduct,
-            onProductSelected = onProductSelected,
-            categoryUsage = categoryUsage,
-            pinnedCategoryKeys = pinnedCategoryKeys,
-            onCategoryUsed = onCategoryUsed,
-            onToggleCategoryPinned = onToggleCategoryPinned,
-        )
+    } else if (currentDestination == SequoSection.Home && catalog != null && (catalog.isPreview || catalog.products.isNotEmpty())) {
+        browseScrollStates.SaveableStateProvider("home") {
+            HomeContent(
+                catalog = catalog,
+                browse = homeBrowse,
+                categoryData = homeCategory,
+                loadCategoryPage = { category, offset ->
+                    catalogClient.productPage(CatalogPageSize, offset, category = category).toPagedListings()
+                },
+                loadCompleteCategory = { category -> catalogClient.home(category = category).categoryListings(category) },
+                modifier = modifier,
+                onDestinationSelected = onDestinationSelected,
+                onOpenMarketCategory = onOpenMarketCategory,
+                onAddProduct = onAddProduct,
+                onProductSelected = onProductSelected,
+                categoryUsage = categoryUsage,
+                pinnedCategoryKeys = pinnedCategoryKeys,
+                onCategoryUsed = onCategoryUsed,
+                onToggleCategoryPinned = onToggleCategoryPinned,
+            )
+        }
     } else if (currentDestination == SequoSection.Basket && !isGuest) {
         cartContent(modifier)
     } else if (currentDestination == SequoSection.Orders && !isGuest) {
@@ -1047,6 +1111,12 @@ internal fun SequoContentStage(
             }
         }
     }
+}
+
+private fun CatalogSnapshot.toPagedListings(): CatalogItems<SequoProductListing> {
+    val page = checkNotNull(productPage)
+    val listings = products.mapNotNull { record -> record.shop?.let { SequoProductListing(it, record.product) } }
+    return CatalogItems(listings, page.total, page.nextOffset)
 }
 
 @Composable

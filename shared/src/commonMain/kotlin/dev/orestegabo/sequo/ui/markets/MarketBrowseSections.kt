@@ -29,11 +29,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -47,13 +42,17 @@ import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.model.SequoProductListing
 import dev.orestegabo.sequo.model.SequoShop
+import dev.orestegabo.sequo.ui.catalog.CatalogItems
+import dev.orestegabo.sequo.ui.catalog.CatalogLoadMore
+import dev.orestegabo.sequo.ui.catalog.CatalogPageSize
+import dev.orestegabo.sequo.ui.catalog.CatalogPagingState
 import dev.orestegabo.sequo.ui.catalog.ShopSummaryRow
+import dev.orestegabo.sequo.ui.catalog.rememberCatalogBatchSize
 import dev.orestegabo.sequo.ui.components.EmptyStateVisual
 import dev.orestegabo.sequo.ui.components.SequoEmptyState
 import dev.orestegabo.sequo.ui.components.SequoErrorKind
 import dev.orestegabo.sequo.ui.components.SequoErrorPanel
 import dev.orestegabo.sequo.ui.home.FlashProductCard
-import kotlinx.coroutines.CancellationException
 import sequo.shared.generated.resources.Res
 import sequo.shared.generated.resources.cart_refresh
 import sequo.shared.generated.resources.catalog_shop_unavailable
@@ -133,36 +132,35 @@ internal fun MarketNeighborhoods(areas: List<String>, onAreaSelected: (String) -
 @Composable
 internal fun MarketShopCatalog(
     cachedShop: SequoShop,
+    pager: CatalogPagingState<SequoProductListing>,
     loadShop: suspend (String) -> SequoShop?,
+    loadPage: (suspend (String, Int) -> CatalogItems<SequoProductListing>)?,
     onAddProduct: (String) -> Unit,
     onProductSelected: (SequoProductListing) -> Unit,
     onReload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shopId = cachedShop.id
-    var shop by remember(shopId) { mutableStateOf(cachedShop.takeIf { shopId == null }) }
-    var loading by remember(shopId) { mutableStateOf(shopId != null) }
-    var failed by remember(shopId) { mutableStateOf(false) }
-    LaunchedEffect(shopId) {
-        if (shopId == null) return@LaunchedEffect
-        try {
-            shop = loadShop(shopId)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            failed = true
-        } finally {
-            loading = false
+    val serverPaged = shopId != null && loadPage != null
+    val batchSize = rememberCatalogBatchSize(shopId)
+    pager.Load { offset ->
+        if (shopId != null && loadPage != null) {
+            loadPage(shopId, offset)
+        } else {
+            val shop = if (shopId == null) cachedShop else loadShop(shopId)
+            val listings = shop?.products.orEmpty().map { SequoProductListing(requireNotNull(shop), it) }
+            CatalogItems(listings, listings.size)
         }
     }
-    val confirmedShop = shop
+    val page = pager.page
+    val confirmedShop = page?.items?.firstOrNull()?.shop ?: cachedShop.takeIf { shopId == null }
     when {
-        loading -> {
+        page == null && pager.loading -> {
             BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             return
         }
-        failed -> {
-            SequoErrorPanel(SequoErrorKind.Server, modifier.padding(SequoDesign.ScreenGutter), onRetry = onReload)
+        page == null && pager.failed -> {
+            SequoErrorPanel(SequoErrorKind.Server, modifier.padding(SequoDesign.ScreenGutter), onRetry = pager::loadMore)
             return
         }
         confirmedShop == null -> {
@@ -172,7 +170,10 @@ internal fun MarketShopCatalog(
         }
     }
     val french = LocalAppLanguage.current == AppLanguage.French
-    val count = confirmedShop.products.size
+    val count = page?.total ?: 0
+    val listings = page?.items.orEmpty()
+    val visible = if (serverPaged) listings else listings.take(batchSize.intValue)
+    val hasMore = if (serverPaged) page?.nextOffset != null else visible.size < listings.size
     val productCount = if (french) {
         if (count < 2) "$count produit" else "$count produits"
     } else {
@@ -199,13 +200,24 @@ internal fun MarketShopCatalog(
                 }
             }
         }
-        items(confirmedShop.products, key = { it.id }) { product ->
+        items(visible, key = { it.product.id }) { listing ->
             FlashProductCard(
-                shop = confirmedShop,
-                product = product,
+                shop = listing.shop,
+                product = listing.product,
                 onAddProduct = onAddProduct,
-                onNegotiateClick = { onProductSelected(SequoProductListing(confirmedShop, product)) },
-                onProductClick = { onProductSelected(SequoProductListing(confirmedShop, product)) },
+                onNegotiateClick = { onProductSelected(listing) },
+                onProductClick = { onProductSelected(listing) },
+            )
+        }
+        if (hasMore) item(key = "storefront-load-more", span = { GridItemSpan(maxLineSpan) }) {
+            CatalogLoadMore(
+                shown = visible.size,
+                total = count,
+                loading = pager.loading,
+                failed = pager.failed,
+                onLoadMore = {
+                    if (serverPaged) pager.loadMore() else batchSize.intValue += CatalogPageSize
+                },
             )
         }
     }
