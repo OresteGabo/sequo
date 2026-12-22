@@ -23,6 +23,7 @@ MAJOR_UNIT = 10_000
 MAX_SERIAL = 99_999_999
 BUILD_STATES = ("VALID", "PROCESSING", "INVALID", "FAILED")
 UPLOAD_STATES = ("COMPLETE", "PROCESSING", "AWAITING_UPLOAD", "FAILED")
+JWT_TIMEOUT_SECONDS = 60
 
 
 class PreflightError(Exception):
@@ -113,14 +114,20 @@ class AppStoreConnect:
             raise PreflightError("Configure ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_PATH for App Store Connect preflight.")
         if not os.path.isfile(key_path) or not os.access(key_path, os.R_OK):
             raise PreflightError("The configured App Store Connect key file is not readable.")
-        try:
-            auth = subprocess.check_output(
-                ["xcrun", "altool", "--generate-jwt", "--api-key", key_id,
-                 "--api-issuer", issuer, "--p8-file-path", key_path],
-                stderr=subprocess.STDOUT, text=True, timeout=30,
-            )
-        except (OSError, UnicodeError, subprocess.SubprocessError):
-            raise PreflightError("Could not generate an App Store Connect JWT with altool.") from None
+        command = [
+            "xcrun", "altool", "--generate-jwt", "--api-key", key_id,
+            "--api-issuer", issuer, "--p8-file-path", key_path,
+        ]
+        for attempt in (1, 2):
+            try:
+                auth = subprocess.check_output(command, stderr=subprocess.STDOUT, text=True, timeout=JWT_TIMEOUT_SECONDS)
+                break
+            except subprocess.TimeoutExpired:
+                if attempt == 2:
+                    raise PreflightError("App Store Connect authentication timed out twice.") from None
+                print("App Store Connect authentication timed out. Retrying once.", file=sys.stderr)
+            except (OSError, UnicodeError, subprocess.SubprocessError):
+                raise PreflightError("Could not generate an App Store Connect JWT with altool.") from None
         token = re.search(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", auth)
         if token is None:
             raise PreflightError("altool did not return an App Store Connect JWT.")
