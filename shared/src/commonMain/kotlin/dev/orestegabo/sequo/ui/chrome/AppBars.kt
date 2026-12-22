@@ -28,6 +28,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.ui.catalog.savedProductsTitle
+import dev.orestegabo.sequo.ui.catalog.LocalProductFavorites
+import dev.orestegabo.sequo.feature.settings.AppLanguage
+import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
+import kotlinx.coroutines.launch
 import dev.orestegabo.sequo.data.*
 import dev.orestegabo.sequo.design.SequoPageHeader
 import dev.orestegabo.sequo.domain.*
@@ -83,6 +87,7 @@ internal fun SequoTopAppBar(
             Icon(
                 imageVector = if (backMode) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.Menu,
                 contentDescription = appText(if (backMode) Res.string.cd_back else Res.string.cd_open_menu),
+                tint = if (productMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 modifier = if (home) {
                     Modifier.size(36.dp)
                         .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
@@ -110,7 +115,7 @@ internal fun SequoTopAppBar(
                         cartPageVisible && cartItemCount != null -> cartAppBarTitle(cartItemCount)
                         else -> AnnotatedString(currentDestination.appBarTitle())
                     },
-                    style = MaterialTheme.typography.titleLarge,
+                    style = if (productMode) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     maxLines = if (cartPageVisible) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
@@ -148,6 +153,8 @@ internal fun SequoTopAppBar(
                     Text(appText(Res.string.cart_clear_all))
                 }
             }
+        } else if (productListing != null) {
+            ProductHeaderActions(productListing.product)
         } else if (!productMode && currentDestination != SequoSection.Notifications) {
             IconButton(onClick = onSearchClick) {
                 Icon(Icons.Filled.Search, appText(Res.string.cd_search), modifier = Modifier.size(23.dp))
@@ -164,6 +171,34 @@ internal fun SequoTopAppBar(
             }
         }
     }
+}
+
+@Composable
+private fun ProductHeaderActions(product: SequoProduct) {
+    val favorites = LocalProductFavorites.current
+    val isFavorite = favorites?.offerIds?.contains(product.id) == true
+    val scope = rememberCoroutineScope()
+    val french = LocalAppLanguage.current == AppLanguage.French
+    var showPhotoActions by remember(product.id) { mutableStateOf(false) }
+    if (!product.imageUrl.isNullOrBlank()) {
+        IconButton(onClick = { showPhotoActions = true }) {
+            Icon(Icons.Filled.Share, appText(Res.string.polish_view_photo), modifier = Modifier.size(21.dp))
+        }
+    }
+    if (favorites != null) {
+        IconToggleButton(checked = isFavorite, onCheckedChange = { scope.launch { favorites.toggle(product.id) } }) {
+            val label = when {
+                french && isFavorite -> "Retirer des favoris"
+                french -> "Ajouter aux favoris"
+                isFavorite -> "Remove from favorites"
+                else -> "Add to favorites"
+            }
+            Icon(if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                label, Modifier.size(22.dp),
+                tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        }
+    }
+    if (showPhotoActions) ProductPhotoActionDialog(product, onDismiss = { showPhotoActions = false })
 }
 
 @Composable

@@ -29,12 +29,24 @@ fun appText(resource: StringResource, language: AppLanguage): String {
 fun appCatalogText(text: String): String =
     appCatalogText(text, LocalAppLanguage.current)
 
+@Composable
+internal fun appCatalogText(text: String, titleFr: String?): String =
+    if (LocalAppLanguage.current == AppLanguage.French && !titleFr.isNullOrBlank()) titleFr else appCatalogText(text)
+
 fun appCatalogText(text: String, language: AppLanguage): String {
     if (text.isBlank() || language == AppLanguage.English) return text
     return FrenchCatalogStrings[text.trim().lowercase()] ?: text
 }
 
 private val EnglishStrings = mapOf(
+    Res.string.catalog_product_pack_quantity.key to "Pack of {count}",
+    Res.string.catalog_shop_paused.key to "Orders paused",
+    Res.string.catalog_shop_temporarily_closed.key to "Temporarily closed",
+    Res.string.catalog_shop_special_closure.key to "Closed for special hours",
+    Res.string.catalog_shop_open_orders_unavailable.key to "Open · Ordering unavailable",
+    Res.string.checkout_delivery_blocked_items.key to "Items blocking checkout",
+    Res.string.checkout_delivery_required_express_unavailable.key to "These items need express delivery, which is unavailable at this destination.",
+    Res.string.checkout_delivery_negotiated_price_unavailable.key to "The negotiated price is unavailable. Review the offer again.",
     Res.string.payment_togo_methods.key to "Yas Togo · Moov Africa",
     Res.string.payment_kkiapay_detail.key to "Secure mobile-money payment with KKiaPay. Your order is confirmed after verification.",
     Res.string.payment_sandbox_detail.key to "KKiaPay sandbox · Test products only. No real money is moved.",
@@ -395,13 +407,17 @@ private val EnglishStrings = mapOf(
     Res.string.bargain_detail_default.key to "Send an offer and refresh for the seller’s reply. Only an accepted price can be used in the basket.",
     Res.string.bargain_attempts_remaining.key to "Attempts left",
     Res.string.bargain_locked_price.key to "Locked price",
+    Res.string.bargain_locked_base_price.key to "Agreed base price",
+    Res.string.bargain_offer_pricing.key to "Offers apply to the base price. Your selected options are priced separately.",
+    Res.string.bargain_selected_price.key to "Agreed price with your selection",
+    Res.string.bargain_selection_price_invalid.key to "The agreed price cannot be used with this combination. Choose a different size or color.",
     Res.string.bargain_offer_label.key to "Your offer",
     Res.string.bargain_submit_offer.key to "Submit offer",
     Res.string.bargain_disabled.key to "Bargaining is unavailable for this product.",
     Res.string.bargain_history.key to "Negotiation history",
     Res.string.bargain_offer_rejected.key to "This amount could not be offered. Try a different amount.",
     Res.string.bargain_attempts_exhausted.key to "No offer attempts remain.",
-    Res.string.bargain_invalid_amount.key to "Enter a positive whole-CFA amount below the listed price.",
+    Res.string.bargain_invalid_amount.key to "Enter a positive whole-CFA amount below the base price of {price}.",
     Res.string.bargain_sign_in.key to "Sign in to negotiate",
     Res.string.bargain_refresh.key to "Refresh negotiation",
     Res.string.bargain_request_failed.key to "Unable to confirm this action. Refresh or retry; no price is confirmed until the server accepts it.",
@@ -981,6 +997,14 @@ private val EnglishStrings = mapOf(
 )
 
 private val FrenchStrings = mapOf(
+    Res.string.catalog_product_pack_quantity.key to "Lot de {count}",
+    Res.string.catalog_shop_paused.key to "Commandes en pause",
+    Res.string.catalog_shop_temporarily_closed.key to "Fermeture temporaire",
+    Res.string.catalog_shop_special_closure.key to "Fermeture exceptionnelle",
+    Res.string.catalog_shop_open_orders_unavailable.key to "Ouvert · Commandes indisponibles",
+    Res.string.checkout_delivery_blocked_items.key to "Articles bloquant la commande",
+    Res.string.checkout_delivery_required_express_unavailable.key to "Ces articles nécessitent une livraison express, indisponible à cette destination.",
+    Res.string.checkout_delivery_negotiated_price_unavailable.key to "Le prix négocié est indisponible. Consultez à nouveau l’offre.",
     Res.string.payment_togo_methods.key to "Yas Togo · Moov Africa",
     Res.string.payment_kkiapay_detail.key to "Paiement mobile money sécurisé avec KKiaPay. Votre commande est confirmée après vérification.",
     Res.string.payment_sandbox_detail.key to "Sandbox KKiaPay · Produits de test uniquement. Aucun argent réel transféré.",
@@ -1341,13 +1365,17 @@ private val FrenchStrings = mapOf(
     Res.string.bargain_detail_default.key to "Envoyez une offre puis actualisez pour voir la réponse du vendeur. Seul un prix accepté peut être utilisé dans le panier.",
     Res.string.bargain_attempts_remaining.key to "Essais restants",
     Res.string.bargain_locked_price.key to "Prix verrouille",
+    Res.string.bargain_locked_base_price.key to "Prix de base convenu",
+    Res.string.bargain_offer_pricing.key to "L’offre porte sur le prix de base. Le prix des options choisies est calculé séparément.",
+    Res.string.bargain_selected_price.key to "Prix convenu avec votre sélection",
+    Res.string.bargain_selection_price_invalid.key to "Le prix convenu ne s’applique pas à cette combinaison. Choisissez une autre taille ou couleur.",
     Res.string.bargain_offer_label.key to "Votre offre",
     Res.string.bargain_submit_offer.key to "Envoyer l'offre",
     Res.string.bargain_disabled.key to "La négociation est indisponible pour ce produit.",
     Res.string.bargain_history.key to "Historique de la négociation",
     Res.string.bargain_offer_rejected.key to "Ce montant n’a pas pu être proposé. Essayez un autre montant.",
     Res.string.bargain_attempts_exhausted.key to "Aucun essai d'offre restant.",
-    Res.string.bargain_invalid_amount.key to "Saisissez un montant CFA entier positif inférieur au prix affiché.",
+    Res.string.bargain_invalid_amount.key to "Saisissez un montant entier positif inférieur au prix de base de {price}.",
     Res.string.bargain_sign_in.key to "Se connecter pour négocier",
     Res.string.bargain_refresh.key to "Actualiser la négociation",
     Res.string.bargain_request_failed.key to "Action non confirmée. Actualisez ou réessayez ; le prix doit être accepté par le serveur.",

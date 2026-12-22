@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +56,8 @@ import dev.orestegabo.sequo.core.catalog.selectColor
 import dev.orestegabo.sequo.core.catalog.selectedColor
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.logic.formatCfa
+import dev.orestegabo.sequo.logic.initialProductSelections
+import dev.orestegabo.sequo.logic.variantChoiceAvailable
 import dev.orestegabo.sequo.model.ProductOption
 import dev.orestegabo.sequo.model.ProductOptionGroup
 import dev.orestegabo.sequo.model.SequoProduct
@@ -90,15 +92,6 @@ private fun ProductGallery(
     onSelectColor: (Map<String, Set<String>>) -> Unit,
 ) {
     val pages: List<String?> = sources.ifEmpty { listOf(null) }
-    val photos = remember { mutableStateMapOf<String, CatalogPhotoState>() }
-    LaunchedEffect(sources) {
-        sources.forEach { source ->
-            launch { photos[source] = CatalogPhotoState(loadCatalogPhoto(product.id, source, product.catalogCameraVersion)) }
-        }
-    }
-    fun photoAt(source: String?): CatalogPhotoState =
-        source?.let { photos[it] ?: CatalogPhotoState(loading = true) } ?: CatalogPhotoState()
-
     val pageByUrl = remember(product.id, sources) {
         sources.mapIndexed { index, source -> catalogPhotoRequestUrl(product.id, source) to index }.toMap()
     }
@@ -106,10 +99,18 @@ private fun ProductGallery(
     val colorOptionPages = imageColorGroups.flatMap { group ->
         group.options.mapNotNull { option -> pageFor(product.colorPhotoSource(option)) }
     }.toSet()
+    val defaultSelections = remember(product) { product.initialProductSelections(emptyList()) }
+    val selectedColor = product.selectedColor(selected)
+    val selectedPage = pageFor(selectedColor?.imageSource) ?: 0
     val pagerState = rememberPagerState(
-        initialPage = pageFor(product.selectedColor(selected)?.imageSource) ?: 0,
+        initialPage = selectedPage,
         pageCount = { pages.size },
     )
+    LaunchedEffect(selectedColor?.optionId, selectedPage) {
+        if (pagerState.currentPage != selectedPage) pagerState.scrollToPage(selectedPage)
+    }
+    val currentSource = pages.getOrNull(pagerState.currentPage)
+    val currentPhoto = rememberCatalogPhoto(product.id, currentSource, product.catalogCameraVersion)
     val scope = rememberCoroutineScope()
     var zoomedPage by remember { mutableStateOf<Int?>(null) }
     val viewPhoto = appText(Res.string.polish_view_photo)
@@ -124,11 +125,11 @@ private fun ProductGallery(
     ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(24.dp)),
+            modifier = Modifier.fillMaxWidth().aspectRatio(1.3f).clip(RoundedCornerShape(18.dp)),
             userScrollEnabled = pages.size > 1,
         ) { index ->
             val source = pages[index]
-            val photo = photoAt(source)
+            val photo = if (index == pagerState.currentPage) currentPhoto else rememberCatalogThumbnail(product, source)
             Box(
                 Modifier.fillMaxSize().combinedClickable(
                     onClickLabel = if (pages.size > 1) "$viewPhoto, ${positionLabel(index)}" else viewPhoto,
@@ -143,16 +144,17 @@ private fun ProductGallery(
                 ProductPhotoPreview(photo, Modifier.fillMaxSize(), ContentScale.Crop, description)
                 if (source != null && source == product.imageUrl?.trim() && photo.bitmap != null) {
                     PhotoAuthenticityBadge(
-                        product, onDark = true, modifier = Modifier.align(Alignment.TopStart).padding(14.dp),
+                        product, onPhoto = true, modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
                     )
                 }
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = .45f),
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp).size(40.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.72f)),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(40.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.ZoomIn, null, tint = Color.White, modifier = Modifier.size(21.dp))
+                        Icon(Icons.Filled.ZoomIn, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
                     }
                 }
             }
@@ -160,10 +162,14 @@ private fun ProductGallery(
         imageColorGroups.forEach { group ->
             ImageColorChoices(
                 group = group,
+                defaultOptionId = defaultSelections[group.id]?.singleOrNull(),
                 selectedIds = selected[group.id].orEmpty(),
                 enabled = colorSelectionEnabled,
+                optionAvailable = { product.variantChoiceAvailable(group, it, selected) },
+                showOptionPrice = product.variantMatrix?.enforceCombinations != true,
                 photoFor = { option ->
-                    pageFor(product.colorPhotoSource(option))?.let { index -> photoAt(pages[index]) }
+                    val index = pageFor(product.colorPhotoSource(option))
+                    if (index == null) null else rememberCatalogThumbnail(product, pages[index])
                 },
                 onSelect = { option ->
                     val nextSelection = group.selectColor(option.id, selected)
@@ -181,6 +187,29 @@ private fun ProductGallery(
                 enabled = pagerState.currentPage != 0,
             ) {
                 Text(appText(Res.string.photo_gallery_view_cover))
+            }
+        } else if (otherPhotoPages.size > 1 && imageColorGroups.isEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                otherPhotoPages.forEach { index ->
+                    val isCurrent = pagerState.currentPage == index
+                    val indicator = MaterialTheme.colorScheme.onSurfaceVariant
+                    Box(
+                        modifier = Modifier.size(30.dp).clip(CircleShape).selectable(
+                            selected = isCurrent,
+                            role = Role.Tab,
+                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+                        ).semantics { contentDescription = positionLabel(index) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(Modifier.size(8.dp), CircleShape,
+                            color = if (isCurrent) indicator else Color.Transparent,
+                            border = BorderStroke(1.dp, indicator)) {}
+                    }
+                }
             }
         } else if (otherPhotoPages.size > 1) {
             Row(
@@ -204,7 +233,7 @@ private fun ProductGallery(
                         ),
                     ) {
                         ProductPhotoPreview(
-                            photoAt(source), Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(7.dp)),
+                            rememberCatalogThumbnail(product, source), Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(7.dp)),
                             ContentScale.Crop, description = null, compact = true,
                         )
                     }
@@ -218,7 +247,7 @@ private fun ProductGallery(
             product = product,
             onDismiss = { zoomedPage = null },
             source = source,
-            loadedPhoto = photoAt(source),
+            loadedPhoto = currentPhoto.takeIf { source == currentSource },
             photoNumber = (index + 1).takeIf { pages.size > 1 },
         )
     }
@@ -227,26 +256,33 @@ private fun ProductGallery(
 @Composable
 private fun ImageColorChoices(
     group: ProductOptionGroup,
+    defaultOptionId: String?,
     selectedIds: Set<String>,
     enabled: Boolean,
-    photoFor: (ProductOption) -> CatalogPhotoState?,
+    optionAvailable: (ProductOption) -> Boolean,
+    showOptionPrice: Boolean,
+    photoFor: @Composable (ProductOption) -> CatalogPhotoState?,
     onSelect: (ProductOption) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val unavailableLabel = appText(Res.string.product_option_unavailable)
+    val displayedOptions = remember(group.options, defaultOptionId) {
+        group.options.sortedBy { it.id != defaultOptionId }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(group.name, style = MaterialTheme.typography.titleSmall)
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            group.options.forEach { option ->
+            displayedOptions.forEach { option ->
                 val selected = option.id in selectedIds
+                val available = optionAvailable(option)
                 val photo = photoFor(option)
                 Column(
                     Modifier.width(76.dp).clip(RoundedCornerShape(10.dp)).selectable(
                         selected = selected,
-                        enabled = enabled && option.active,
+                        enabled = enabled && available,
                         role = Role.RadioButton,
                         onClick = { onSelect(option) },
                     ),
@@ -288,8 +324,8 @@ private fun ImageColorChoices(
                         Text(option.name, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                     }
                     val detail = when {
-                        !option.active -> unavailableLabel
-                        option.priceDeltaCfa > 0 -> "+${formatCfa(option.priceDeltaCfa)}"
+                        !available -> unavailableLabel
+                        showOptionPrice && option.priceDeltaCfa > 0 -> "+${formatCfa(option.priceDeltaCfa)}"
                         else -> null
                     }
                     detail?.let {

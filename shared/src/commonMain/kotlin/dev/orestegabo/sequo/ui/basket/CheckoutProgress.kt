@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.LocalShipping
@@ -175,62 +174,33 @@ internal fun CompactCheckoutProgress(
     val description = if (nextLabel == null) stepDescription
         else "$stepDescription. ${nextStepDescription ?: nextLabel}"
     val labelStyle = MaterialTheme.typography.labelMedium
-
-    Row(
-        modifier = modifier.heightIn(min = 18.dp).clearAndSetSemantics {
-            contentDescription = description
-        },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    FlowRow(
+        modifier = modifier.heightIn(min = 18.dp).clearAndSetSemantics { contentDescription = description },
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            for (step in CheckoutStep.entries) {
-                Box(
-                    Modifier.size(width = if (step == currentStep) 11.dp else 7.dp, height = 3.dp)
-                        .background(
-                            color = when {
-                                step == currentStep -> colors.primary
-                                step < currentStep -> colors.primary.copy(alpha = 0.62f)
-                                else -> colors.outlineVariant
-                            },
-                            shape = CircleShape,
-                        ),
-                )
-            }
-        }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = labels[currentStep.ordinal],
-                modifier = Modifier.align(Alignment.CenterVertically),
-                style = labelStyle,
-                fontWeight = FontWeight.Bold,
-                color = colors.primary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (nextLabel != null) {
-                Row(
-                    modifier = Modifier.align(Alignment.CenterVertically),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = colors.onSurfaceVariant,
-                    )
-                    Text(
-                        text = nextLabel,
-                        style = labelStyle,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+        CheckoutStep.entries.forEach { step ->
+            val current = step == currentStep
+            val complete = step < currentStep
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (step.ordinal != 0) {
+                    Box(Modifier.size(width = 11.dp, height = 1.dp)
+                        .background(if (step <= currentStep) colors.primary else colors.outlineVariant))
                 }
+                Surface(Modifier.size(10.dp), CircleShape,
+                    color = when {
+                        current -> colors.primary
+                        complete -> colors.onSurfaceVariant
+                        else -> colors.outlineVariant
+                    },
+                ) {
+                    if (complete) Icon(Icons.Filled.Check, null, Modifier.padding(1.dp), tint = colors.surface)
+                }
+                Text(labels[step.ordinal], style = labelStyle,
+                    fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                    color = if (current) colors.primary else colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

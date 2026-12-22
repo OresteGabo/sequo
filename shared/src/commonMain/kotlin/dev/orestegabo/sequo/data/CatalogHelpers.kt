@@ -1,9 +1,10 @@
 package dev.orestegabo.sequo.data
 
+import dev.orestegabo.sequo.model.CatalogSubcategory
 import dev.orestegabo.sequo.model.SequoProduct
-import dev.orestegabo.sequo.model.SequoShop
 
 internal fun productSubcategory(product: SequoProduct): String {
+    product.subcategoryTitle?.takeIf(String::isNotBlank)?.let { return it }
     if (product.subcategory.isNotBlank()) return product.subcategory
 
     val text = "${product.name} ${product.label} ${product.detail}".lowercase()
@@ -35,7 +36,12 @@ internal fun productSubcategory(product: SequoProduct): String {
     }
 }
 
-internal fun productSubcategoriesFor(shops: List<SequoShop>): List<String> =
-    shops.flatMap { shop -> shop.products.map(::productSubcategory) }
-        .distinct()
-        .sorted()
+internal fun productSubcategoryKey(product: SequoProduct): String =
+    product.subcategory.trim().ifEmpty { productSubcategory(product).trim() }
+
+internal fun productSubcategoriesFor(products: List<SequoProduct>): List<CatalogSubcategory> =
+    products.mapNotNull { product ->
+        productSubcategoryKey(product).takeIf(String::isNotBlank)?.let { key ->
+            CatalogSubcategory(key, productSubcategory(product).trim(), product.subcategoryTitleFr)
+        }
+    }.distinctBy { it.key.lowercase() }.sortedBy { it.title.lowercase() }

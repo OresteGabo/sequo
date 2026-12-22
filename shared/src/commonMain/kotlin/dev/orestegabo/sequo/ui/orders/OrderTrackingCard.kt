@@ -231,6 +231,7 @@ private fun OrderTrackingTimelineRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val markerSize = 26.dp
+    val upcoming = !current && !completed
     val stage = appText(label)
     val status = detail ?: appText(when {
         current -> Res.string.orders_tracking_current
@@ -243,7 +244,8 @@ private fun OrderTrackingTimelineRow(
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).height(IntrinsicSize.Min)
             .clearAndSetSemantics {
-                contentDescription = listOfNotNull(stage, status, metadata).joinToString(". ")
+                val announcement = if (upcoming) "$status. $stage" else "$stage. $status"
+                contentDescription = listOfNotNull(announcement, metadata).joinToString(". ")
                 if (detail != null) liveRegion = LiveRegionMode.Polite
             },
         horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -286,7 +288,11 @@ private fun OrderTrackingTimelineRow(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (completed && detail == null) Icons.Filled.Check else icon,
+                        imageVector = when {
+                            upcoming -> Icons.Outlined.Schedule
+                            completed && detail == null -> Icons.Filled.Check
+                            else -> icon
+                        },
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
                     )
@@ -298,7 +304,7 @@ private fun OrderTrackingTimelineRow(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = stage,
+                text = if (upcoming) "$status · $stage" else stage,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
                 color = when {

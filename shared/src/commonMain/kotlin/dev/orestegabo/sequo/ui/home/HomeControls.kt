@@ -352,7 +352,7 @@ internal fun MarketplaceCategoryBubble(
             }
         }
         Text(
-            text = appCatalogText(type.title),
+            text = appCatalogText(type.title, type.titleFr),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.labelLarge,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,

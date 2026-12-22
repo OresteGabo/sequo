@@ -105,10 +105,60 @@ class ProductSellingOptionsTest {
         assertEquals(cover, line.copy(product = line.product.copy(customizations = emptyList())).thumbnailPhotoSource(null))
     }
 
+    @Test fun shirtUsesTheDefaultColorPhotoAndRejectsAnUnavailableSizeColorPair() {
+        val cover = "/api/catalog/products/shirt/image"
+        val coralPhoto = "/api/catalog/products/shirt/gallery/1b436008-6e48-3412-a7df-b93b97f9116b/image"
+        val sandPhoto = "https://fixtures.invalid/sand.jpg"
+        val sizes = ProductOptionGroup("fit", "Size", 1, 1, listOf("S", "M", "L").map {
+            ProductOption(it, it, 0, true)
+        }, type = "SIZE")
+        val colors = ProductOptionGroup("fabric", "Color", 1, 1, listOf(
+            ProductOption("indigo", "Indigo", 0, true, imageUrl = cover),
+            ProductOption("coral", "Coral", 0, true, imageUrl = coralPhoto, thumbnailUrl = "$coralPhoto?variant=thumbnail"),
+            ProductOption("sand", "Sand", 0, true, imageUrl = sandPhoto),
+        ), type = "COLOR")
+        val product = SequoProduct(
+            "shirt", name = "Shirt", detail = "", priceCfa = 4500, label = "", optionHint = "",
+            imageUrl = cover, customizations = listOf(sizes, colors),
+            variantMatrix = ProductVariantMatrix(
+                sizes.options.flatMap { size ->
+                    colors.options.map { color ->
+                        ProductVariantCombination(size.id, color.id, size.id != "L" || color.id != "coral")
+                    }
+                },
+                enforceCombinations = true,
+                defaultColorOptionId = "indigo",
+            ),
+        )
+        val starting = product.initialProductSelections(emptyList())
+        assertEquals(mapOf("fabric" to setOf("indigo")), starting)
+        assertEquals(cover, product.selectedColor(starting)?.imageSource)
+
+        val largeIndigo = starting + ("fit" to setOf("L"))
+        assertTrue(product.purchaseSelectionsComplete(largeIndigo))
+        val largeCoral = colors.selectColor("coral", largeIndigo)
+        assertFalse(product.purchaseSelectionsComplete(largeCoral))
+        assertFalse(product.variantChoiceAvailable(sizes, sizes.options.last(), largeCoral))
+        assertEquals(mapOf("fabric" to setOf("coral")), product.compatibleVariantSelections(largeCoral))
+        assertEquals(coralPhoto, product.selectedColor(largeCoral)?.imageSource)
+        assertEquals("$coralPhoto?variant=thumbnail", product.thumbnailFor(coralPhoto))
+        assertNull(catalogPhotoRequestUrl("other-shirt", coralPhoto))
+        assertNull(catalogPhotoRequestUrl("shirt", "$coralPhoto?redirect=external"))
+        assertEquals(cover, product.selectedColor(colors.selectColor("indigo", largeCoral))?.imageSource)
+
+        val saved = listOf(ProductOptionSelection("fit", setOf("M")), ProductOptionSelection("fabric", setOf("sand")))
+        assertEquals(mapOf("fit" to setOf("M"), "fabric" to setOf("sand")), product.initialProductSelections(saved))
+        assertEquals(sandPhoto, product.selectedColor(product.initialProductSelections(saved))?.imageSource)
+        assertTrue(product.copy(variantMatrix = ProductVariantMatrix(enforceCombinations = true)).requiredChoicesUnavailable)
+        val defaultOnly = product.copy(variantMatrix = ProductVariantMatrix(defaultColorOptionId = "coral"))
+        assertEquals(coralPhoto, defaultOnly.selectedColor(defaultOnly.initialProductSelections(emptyList()))?.imageSource)
+        assertTrue(defaultOnly.purchaseSelectionsComplete(largeCoral))
+    }
+
     @Test fun configuredCartAndCheckoutUseStableIdsAndKeepThePaidSelectionSnapshot() = runBlocking {
         val selectionsJson = """[{"groupId":"pack","optionIds":["sack"]},{"groupId":"mass","optionIds":["half"]}]"""
         val selections = listOf(ProductOptionSelection("pack", setOf("sack")), ProductOptionSelection("mass", setOf("half")))
-        val paidLines = """[{"productName":"Haricots","quantity":2,"optionLabel":"Conditionnement: Sac kraft, 0.5 kg"}]"""
+        val paidLines = """[{"productName":"Haricots","quantity":2,"optionLabel":"Conditionnement: Sac kraft, 0.5 kg","lineTotalCfa":1150}]"""
         val responseHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
         val http = HttpClient(MockEngine { request ->
             val response = when (request.url.encodedPath) {
@@ -164,6 +214,7 @@ class ProductSellingOptionsTest {
             assertEquals(checkout.lines, paid.lines)
             assertEquals("Conditionnement: Sac kraft, 0.5 kg", paid.lines.single().optionLabel)
             assertEquals(2, paid.lines.single().quantity)
+            assertEquals(1150, paid.lines.single().lineTotalCfa)
         } finally {
             client.close()
         }

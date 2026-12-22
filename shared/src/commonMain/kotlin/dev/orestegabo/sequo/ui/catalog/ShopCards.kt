@@ -62,7 +62,7 @@ internal fun SequoShopCard(
     val visibleProducts = if (selectedSubcategory == null) {
         shop.products
     } else {
-        shop.products.filter { productSubcategory(it) == selectedSubcategory }
+        shop.products.filter { productSubcategoryKey(it).equals(selectedSubcategory, ignoreCase = true) }
     }
     val displayProducts = visibleProducts.take(6)
     val remainingProductCount = visibleProducts.size - displayProducts.size
@@ -109,9 +109,9 @@ internal fun SequoShopCard(
 
 @Composable
 internal fun ShopLogo(shop: SequoShop, modifier: Modifier, showFallback: Boolean = true) {
-    val url = shop.storefrontPhotoUrl(StorefrontPhotoKind.Logo)
-    if (url == null && !showFallback) return
-    val bitmap = rememberCatalogImage(url).bitmap
+    val original = shop.storefrontPhotoUrl(StorefrontPhotoKind.Logo)
+    if (original == null && !showFallback) return
+    val bitmap = rememberCatalogImage(shop.storefrontPhotoUrl(StorefrontPhotoKind.Logo, thumbnail = true), original).bitmap
     if (bitmap == null) {
         SequoShoppingMark(modifier)
     } else {
@@ -260,7 +260,7 @@ internal fun ProductLine(
                     Text(product.name, modifier = Modifier.clickable(onClick = onProductClick),
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    Text(product.optionHint.takeIf { it.isNotBlank() } ?: appCatalogText(productSubcategory(product)),
+                    Text(product.optionHint.takeIf { it.isNotBlank() } ?: appCatalogText(productSubcategory(product), product.subcategoryTitleFr),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                     ProductAvailabilityLabel(product)
@@ -457,6 +457,7 @@ internal fun PhotoAuthenticityBadge(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     onDark: Boolean = false,
+    onPhoto: Boolean = false,
 ) {
     if (!product.isCameraVerified) return
 
@@ -465,7 +466,7 @@ internal fun PhotoAuthenticityBadge(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = if (onDark) Color.Black.copy(alpha = 0.52f) else badgeColor.copy(alpha = 0.12f),
+        color = if (onDark) Color.Black.copy(alpha = 0.52f) else if (onPhoto) MaterialTheme.colorScheme.primaryContainer else badgeColor.copy(alpha = 0.12f),
         border = BorderStroke(1.dp, badgeColor.copy(alpha = if (onDark) 0.42f else 0.20f)),
     ) {
         Row(

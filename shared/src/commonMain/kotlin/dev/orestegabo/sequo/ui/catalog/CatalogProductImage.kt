@@ -23,6 +23,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.catalog.catalogCameraVersion
 import dev.orestegabo.sequo.core.catalog.catalogPhotoSources
+import dev.orestegabo.sequo.core.catalog.thumbnailFor
 import dev.orestegabo.sequo.core.catalog.catalogPhotoRequestUrl
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
 import dev.orestegabo.sequo.feature.settings.appText
@@ -55,7 +56,7 @@ internal fun CatalogProductImage(
         product.catalogPhotoSources().firstOrNull()
     }
     ProductPhotoPreview(
-        photo = rememberCatalogPhoto(product.id, source, product.catalogCameraVersion),
+        photo = rememberCatalogThumbnail(product, source),
         modifier = modifier,
         contentScale = contentScale,
         description = contentDescription,
@@ -96,16 +97,23 @@ internal fun rememberCatalogPhoto(productId: String, source: String?, cameraVers
     rememberCatalogImage(catalogPhotoRequestUrl(productId, source, cameraVersion))
 
 @Composable
-internal fun rememberCatalogImage(url: String?): CatalogPhotoState {
-    val photo = remember(url) { mutableStateOf(CatalogPhotoState(loading = url != null)) }
-    LaunchedEffect(url) {
-        if (url != null) photo.value = CatalogPhotoState(fetchCatalogPhoto(url))
+internal fun rememberCatalogThumbnail(product: SequoProduct, source: String?): CatalogPhotoState {
+    val original = catalogPhotoRequestUrl(product.id, source, product.catalogCameraVersion)
+    val thumbnail = catalogPhotoRequestUrl(product.id, product.thumbnailFor(source), product.catalogCameraVersion)
+    return rememberCatalogImage(thumbnail ?: original, original)
+}
+
+@Composable
+internal fun rememberCatalogImage(url: String?, fallback: String? = null): CatalogPhotoState {
+    val photo = remember(url, fallback) { mutableStateOf(CatalogPhotoState(loading = url != null)) }
+    LaunchedEffect(url, fallback) {
+        if (url != null) {
+            val bitmap = fetchCatalogPhoto(url) ?: fallback?.takeUnless { it == url }?.let { fetchCatalogPhoto(it) }
+            photo.value = CatalogPhotoState(bitmap)
+        }
     }
     return photo.value
 }
-
-internal suspend fun loadCatalogPhoto(productId: String, source: String, cameraVersion: Instant?): ImageBitmap? =
-    catalogPhotoRequestUrl(productId, source, cameraVersion)?.let { fetchCatalogPhoto(it) }
 
 private suspend fun fetchCatalogPhoto(url: String): ImageBitmap? = try {
     catalogImages.prepareGet(url) { accept(ContentType.Image.Any) }.execute { response ->

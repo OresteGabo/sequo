@@ -3,10 +3,16 @@ package dev.orestegabo.sequo.ui.catalog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import dev.orestegabo.sequo.ui.components.SequoCard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.bargaining.*
@@ -25,7 +31,7 @@ internal fun ProductBargainingPanel(
     notificationThread: BargainingThread?,
     onSignInRequested: () -> Unit,
     onRefreshProduct: suspend () -> Unit,
-    onAcceptedThreadChanged: (String?) -> Unit,
+    onAcceptedThreadChanged: (BargainingThread?) -> Unit,
 ) {
     var thread by remember(product.id, repository, notificationThread?.id) { mutableStateOf(notificationThread) }
     var loaded by remember(product.id, repository, notificationThread?.id) { mutableStateOf(notificationThread != null) }
@@ -81,32 +87,42 @@ internal fun ProductBargainingPanel(
 
     LaunchedEffect(product.id, repository, notificationThread?.id) { if (repository != null) refresh() }
     LaunchedEffect(thread?.id, thread?.status, thread?.acceptedPriceCfa, repository) {
-        onAcceptedThreadChanged(thread?.takeIf { it.accepted }?.id)
+        onAcceptedThreadChanged(thread?.takeIf { it.accepted })
     }
     val current = thread
     if (!product.isNegotiable && current == null && !unavailable) return
     val merchantCounter = current?.takeIf { !unavailable && it.bargainingEnabled }?.pendingMerchantOffer
     val amount = offerText.toIntOrNull()
     val canOffer = !unavailable && current.canProposeFor(product.isNegotiable)
-    val amountValid = amount != null && amount > 0 && amount < (current?.catalogPriceCfa ?: product.priceCfa)
+    val basePriceCfa = current?.catalogPriceCfa ?: product.priceCfa
+    val amountValid = amount != null && amount > 0 && amount < basePriceCfa
 
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.20f))) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    SequoCard {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val title = when {
                 canOffer -> Res.string.home_make_offer
                 merchantCounter != null -> Res.string.bargain_counter_offer
                 else -> Res.string.bargain_history
             }
-            Text(appText(title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            if (canOffer) Text(appText(Res.string.bargain_detail_default))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(appText(title), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (repository != null) {
+                    TextButton(onClick = { scope.launch { refresh(recheckProduct = true) } }, enabled = !busy,
+                        contentPadding = PaddingValues(horizontal = 5.dp)) {
+                        Text(appText(Res.string.bargain_refresh), style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.width(5.dp))
+                        Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp))
+                    }
+                }
+            }
+            if (canOffer) Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Text(appText(Res.string.bargain_detail_default), Modifier.fillMaxWidth().padding(10.dp),
+                    style = MaterialTheme.typography.bodyMedium)
+            }
             if (repository == null) {
                 TextButton(onClick = onSignInRequested) { Text(appText(Res.string.bargain_sign_in)) }
             } else {
                 if (busy) CircularProgressIndicator(Modifier.size(20.dp))
-                TextButton(onClick = { scope.launch { refresh(recheckProduct = true) } }, enabled = !busy) {
-                    Text(appText(Res.string.bargain_refresh))
-                }
                 val message = when (problem) {
                     BargainingRequestProblem.SignInRequired -> Res.string.bargain_sign_in
                     BargainingRequestProblem.InvalidOffer -> Res.string.bargain_offer_rejected
@@ -131,7 +147,9 @@ internal fun ProductBargainingPanel(
                     }))
                     Text(appText(Res.string.bargain_attempts_remaining) + " " + saved.attemptsRemaining)
                     if (saved.accepted) {
-                        Text(appText(Res.string.bargain_locked_price) + " · " + formatCfa(checkNotNull(saved.acceptedPriceCfa)))
+                        val priceLabel = if (product.customizations.isEmpty()) Res.string.bargain_locked_price
+                            else Res.string.bargain_locked_base_price
+                        Text(appText(priceLabel) + " · " + formatCfa(checkNotNull(saved.acceptedPriceCfa)))
                         saved.expiresAt?.let { Text(appText(Res.string.bargain_expires) + " " + it) }
                     }
                     saved.offers.forEach { offer ->
@@ -148,12 +166,18 @@ internal fun ProductBargainingPanel(
                     }
                 }
                 if (loaded && canOffer) {
+                    if (product.customizations.isNotEmpty()) Text(appText(Res.string.bargain_offer_pricing),
+                        style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(value = offerText, onValueChange = { offerText = it.filter(Char::isDigit).take(9) },
                         modifier = Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
                         label = { Text(appText(Res.string.bargain_offer_label)) }, suffix = { Text("CFA") },
-                        supportingText = { Text(appText(Res.string.bargain_invalid_amount)) })
-                    Button(onClick = {
-                        val submittedAmount = amount ?: return@Button
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(10.dp),
+                        supportingText = {
+                            Text(appText(Res.string.bargain_invalid_amount).replace("{price}", formatCfa(basePriceCfa)))
+                        })
+                    OutlinedButton(onClick = {
+                        val submittedAmount = amount ?: return@OutlinedButton
                         val threadId = current?.id
                         val key = actionKey("${threadId.orEmpty()}:OFFER:$submittedAmount")
                         scope.launch {
@@ -163,7 +187,10 @@ internal fun ProductBargainingPanel(
                                 retryKey = ""
                             }
                         }
-                    }, enabled = !busy && amountValid, modifier = Modifier.fillMaxWidth()) { Text(appText(Res.string.bargain_submit_offer)) }
+                    }, enabled = !busy && amountValid, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (!busy && amountValid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) {
+                        Text(appText(Res.string.bargain_submit_offer))
+                    }
                 }
                 if (merchantCounter != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

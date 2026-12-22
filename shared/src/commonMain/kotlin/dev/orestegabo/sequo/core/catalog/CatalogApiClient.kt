@@ -3,7 +3,9 @@ package dev.orestegabo.sequo.core.catalog
 import androidx.compose.ui.graphics.Color
 import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
+import dev.orestegabo.sequo.model.CatalogSubcategory
 import dev.orestegabo.sequo.model.ProductOptionGroup
+import dev.orestegabo.sequo.model.ProductVariantMatrix
 import dev.orestegabo.sequo.model.SequoProduct
 import dev.orestegabo.sequo.model.SequoProductListing
 import dev.orestegabo.sequo.model.SequoPromo
@@ -148,6 +150,9 @@ private data class CatalogCategoryResponse(
     val title: String,
     val supportLabel: String,
     val accentHex: String,
+    val titleFr: String? = null,
+    val aliases: List<String> = emptyList(),
+    val subcategories: List<CatalogSubcategory> = emptyList(),
 )
 
 @Serializable
@@ -172,6 +177,9 @@ private data class MerchantStorefrontResponse(
     val publicReference: String? = null,
     val canAcceptOrders: Boolean? = null,
     val scheduledDeliveryOnly: Boolean = false,
+    val orderingStatus: String? = null,
+    val logoThumbnailUrl: String? = null,
+    val coverThumbnailUrl: String? = null,
 )
 
 @Serializable
@@ -197,6 +205,11 @@ private data class CatalogProductResponse(
     val publicReference: String? = null,
     val canAcceptOrders: Boolean? = null,
     val orderingMode: String? = null,
+    val subcategoryTitle: String? = null,
+    val subcategoryTitleFr: String? = null,
+    val packQuantity: Int? = null,
+    val thumbnailUrl: String? = null,
+    val variantMatrix: ProductVariantMatrix? = null,
 )
 
 @Serializable
@@ -210,23 +223,24 @@ private data class CatalogPromotionResponse(
 
 private fun CommerceHomeResponse.toCatalogSnapshot(): CatalogSnapshot {
     val mappedCategories = categories.map { it.toShopType() }
-    val mappedProducts = products.map { it.toProduct() }
+    val taxonomy = mappedCategories.associateBy { it.key }
+    val mappedProducts = products.map { it.toProduct(taxonomy) }
     val pagedProductsByMerchant = if (preview || productPage != null) {
         mappedProducts.filter { it.merchantId != null }.groupBy { it.merchantId }
     } else null
     val mappedShops = merchants.map { merchant ->
-        val shop = merchant.toShop()
+        val shop = merchant.toShop(taxonomy)
         if (pagedProductsByMerchant == null) shop else shop.copy(products = pagedProductsByMerchant[shop.id].orEmpty())
     }
     val shopsByProductId = mappedShops
         .flatMap { shop -> shop.products.mapNotNull { product -> product.id.takeIf { it.isNotBlank() }?.let { it to shop } } }
         .toMap()
-    val listings = products.zip(mappedProducts) { product, mappedProduct ->
+    val listings = mappedProducts.map { product ->
         SequoProductListingRecord(
-            shop = shopsByProductId[mappedProduct.id],
-            product = mappedProduct,
-            category = product.category,
-            subcategory = product.subcategory,
+            shop = shopsByProductId[product.id],
+            product = product,
+            category = product.categoryKey,
+            subcategory = product.subcategory.takeIf(String::isNotBlank),
         )
     }
     val promotionsByProductId = products.associateBy { it.id }
@@ -259,9 +273,12 @@ private fun CatalogCategoryResponse.toShopType(): SequoShopType =
         title = title,
         supportLabel = supportLabel,
         accent = accentHex.toColorOrDefault(),
+        titleFr = titleFr,
+        aliases = aliases,
+        subcategories = subcategories,
     )
 
-private fun MerchantStorefrontResponse.toShop(): SequoShop =
+private fun MerchantStorefrontResponse.toShop(taxonomy: Map<String, SequoShopType> = emptyMap()): SequoShop =
     SequoShop(
         name = name,
         area = area?.takeIf { it.isNotBlank() },
@@ -272,7 +289,7 @@ private fun MerchantStorefrontResponse.toShop(): SequoShop =
         openStatus = openStatus?.takeIf { it.isNotBlank() },
         rating = rating?.takeIf { it.isNotBlank() },
         consolidation = consolidation?.takeIf { it.isNotBlank() },
-        products = products.map { it.toProduct() },
+        products = products.map { it.toProduct(taxonomy) },
         id = id.takeIf(String::isNotBlank),
         description = description?.takeIf(String::isNotBlank),
         contactEmail = contactEmail?.takeIf(String::isNotBlank),
@@ -282,20 +299,35 @@ private fun MerchantStorefrontResponse.toShop(): SequoShop =
         publicReference = publicReference.normalizedReference(PublicReferenceKind.MERCHANT),
         canAcceptOrders = canAcceptOrders,
         scheduledDeliveryOnly = scheduledDeliveryOnly,
+        orderingStatus = orderingStatus,
+        logoThumbnailUrl = logoThumbnailUrl,
+        coverThumbnailUrl = coverThumbnailUrl,
     )
 
-private fun CatalogProductResponse.toProduct(): SequoProduct =
-    SequoProduct(
+private fun CatalogProductResponse.toProduct(taxonomy: Map<String, SequoShopType> = emptyMap()): SequoProduct {
+    val selectedCategory = category?.let { value ->
+        taxonomy[value] ?: taxonomy.values.firstOrNull {
+            value.equals(it.title, ignoreCase = true) || it.aliases.any { alias -> value.equals(alias, ignoreCase = true) }
+        }
+    }
+    val selectedSubcategory = subcategory?.let { code ->
+        val entries = selectedCategory?.subcategories.orEmpty()
+        entries.firstOrNull { it.key == code } ?: entries.firstOrNull {
+            code.equals(it.title, ignoreCase = true) || code.equals(it.titleFr, ignoreCase = true) ||
+                it.aliases.any { alias -> code.equals(alias, ignoreCase = true) }
+        }
+    }
+    return SequoProduct(
         id = id,
         merchantId = merchantId,
         name = name,
         detail = detail.orEmpty(),
         priceCfa = priceCfa ?: 0,
         hasKnownPrice = priceCfa != null,
-        label = subcategory ?: category ?: "Catalog",
+        label = selectedSubcategory?.title ?: subcategoryTitle ?: subcategory ?: category ?: "Catalog",
         optionHint = optionHint.orEmpty(),
         isNegotiable = bargainingEnabled && !outOfStock && (priceCfa ?: 0) > 1,
-        subcategory = subcategory.orEmpty(),
+        subcategory = selectedSubcategory?.key ?: subcategory.orEmpty(),
         originalPriceCfa = originalPriceCfa,
         isCameraVerified = cameraVerified,
         capturedAtLabel = capturedAtLabel,
@@ -306,10 +338,16 @@ private fun CatalogProductResponse.toProduct(): SequoProduct =
         preparationNotesAllowed = preparationNotesAllowed,
         outOfStock = outOfStock,
         publicReference = publicReference.normalizedReference(PublicReferenceKind.PRODUCT),
-        categoryKey = category?.takeIf(String::isNotBlank),
+        categoryKey = selectedCategory?.key ?: category?.takeIf(String::isNotBlank),
         canAcceptOrders = canAcceptOrders,
         orderingMode = orderingMode,
+        subcategoryTitle = selectedSubcategory?.title ?: subcategoryTitle,
+        subcategoryTitleFr = selectedSubcategory?.titleFr ?: subcategoryTitleFr,
+        packQuantity = packQuantity,
+        thumbnailUrl = thumbnailUrl,
+        variantMatrix = variantMatrix,
     )
+}
 
 private fun matchesRequestedOffer(requested: String, id: String?, reference: String?): Boolean =
     requested == id || (reference != null && catalogPublicReference(requested) == reference)

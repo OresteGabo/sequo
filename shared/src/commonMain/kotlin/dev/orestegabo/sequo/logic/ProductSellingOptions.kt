@@ -62,3 +62,49 @@ internal fun productSelectionsComplete(groups: List<ProductOptionGroup>, selecte
         ids.size in group.minChoices..group.availableChoiceLimit() &&
             ids.all { id -> group.options.any { it.id == id && it.active } }
     }
+
+internal fun SequoProduct.initialProductSelections(previous: List<ProductOptionSelection>): Map<String, Set<String>> {
+    val selected = availableSelectionsForNewCartLine(customizations, previous)
+    val color = customizations.firstOrNull { it.type == "COLOR" && it.maxChoices == 1 } ?: return selected
+    val defaultId = variantMatrix?.defaultColorOptionId
+    val choices = color.options.filter { it.active && variantChoiceAvailable(color, it, selected) }
+    val option = choices.firstOrNull { it.id in selected[color.id].orEmpty() }
+        ?: choices.firstOrNull { it.id == defaultId }
+        ?: choices.firstOrNull { it.imageUrl != null && it.imageUrl == imageUrl }
+        ?: choices.firstOrNull().takeIf { variantMatrix?.enforceCombinations == true }
+    val resolved = if (option == null) selected - color.id else selected + (color.id to setOf(option.id))
+    return compatibleVariantSelections(resolved)
+}
+
+internal fun SequoProduct.variantChoiceAvailable(
+    group: ProductOptionGroup,
+    option: ProductOption,
+    selected: Map<String, Set<String>>,
+): Boolean {
+    if (!option.active) return false
+    val matrix = variantMatrix?.takeIf { it.enforceCombinations } ?: return true
+    val colorId = customizations.firstOrNull { it.type == "COLOR" }
+        ?.let { selected[it.id]?.singleOrNull() }
+    return when (group.type) {
+        "COLOR" -> matrix.combinations.any { it.available && it.colorOptionId == option.id }
+        "SIZE" -> matrix.combinations.any {
+            it.available && it.sizeOptionId == option.id && (colorId == null || it.colorOptionId == colorId)
+        }
+        else -> true
+    }
+}
+
+/** Leave color browsable and require a new size choice if changing color invalidates the previous size. */
+internal fun SequoProduct.compatibleVariantSelections(selected: Map<String, Set<String>>): Map<String, Set<String>> {
+    if (variantMatrix?.enforceCombinations != true) return selected
+    val size = customizations.firstOrNull { it.type == "SIZE" } ?: return selected
+    val sizeId = selected[size.id]?.singleOrNull() ?: return selected
+    val option = size.options.firstOrNull { it.id == sizeId } ?: return selected - size.id
+    return if (variantChoiceAvailable(size, option, selected)) selected else selected - size.id
+}
+
+internal fun SequoProduct.purchaseSelectionsComplete(selected: Map<String, Set<String>>): Boolean =
+    productSelectionsComplete(customizations, selected) &&
+        customizations.all { group ->
+            group.options.filter { it.id in selected[group.id].orEmpty() }.all { variantChoiceAvailable(group, it, selected) }
+        }

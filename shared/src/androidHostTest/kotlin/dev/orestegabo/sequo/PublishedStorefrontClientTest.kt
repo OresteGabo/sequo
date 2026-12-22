@@ -3,6 +3,7 @@ package dev.orestegabo.sequo
 import dev.orestegabo.sequo.core.catalog.CatalogApiClient
 import dev.orestegabo.sequo.core.catalog.ProductPurchaseProblem
 import dev.orestegabo.sequo.core.catalog.marketShopDirectory
+import dev.orestegabo.sequo.core.catalog.marketShopIsOpen
 import dev.orestegabo.sequo.core.catalog.productPurchaseProblem
 import dev.orestegabo.sequo.core.catalog.searchProducts
 import dev.orestegabo.sequo.core.network.SequoApiException
@@ -115,6 +116,25 @@ class PublishedStorefrontClientTest {
             visible = true
             mismatched = true
             assertFailsWith<IllegalStateException> { client.offersByPublicReference(offerReference) }
+        } finally {
+            http.close()
+        }
+    }
+
+    @Test
+    fun actualShopHoursAreSeparateFromScheduledOrderAvailability() = runBlocking {
+        var state = "OUTSIDE_HOURS"
+        val http = fixture(MockEngine {
+            respond(storefront(true).trimEnd().dropLast(1) + ",\"orderingStatus\":\"$state\"}", headers = headers)
+        })
+        val client = CatalogApiClient(http)
+        try {
+            val closed = requireNotNull(client.shop(merchantId))
+            assertEquals("OUTSIDE_HOURS", closed.orderingStatus)
+            assertFalse(closed.marketShopIsOpen())
+            assertEquals(true, closed.canAcceptOrders)
+            state = "OPEN"
+            assertTrue(requireNotNull(client.shop(merchantId)).marketShopIsOpen())
         } finally {
             http.close()
         }

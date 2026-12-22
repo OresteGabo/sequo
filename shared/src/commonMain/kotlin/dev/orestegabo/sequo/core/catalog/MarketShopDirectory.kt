@@ -48,6 +48,7 @@ internal fun CatalogSnapshot.marketShopDirectory(
 }
 
 internal fun SequoShop.marketShopIsOpen(): Boolean {
+    orderingStatus?.let { return it == "OPEN" }
     if (scheduledDeliveryOnly) return false
     canAcceptOrders?.let { return it }
     val status = openStatus?.searchText()?.trim()?.replace(Whitespace, " ") ?: return false

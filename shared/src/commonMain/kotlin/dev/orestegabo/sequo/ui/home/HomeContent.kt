@@ -223,7 +223,7 @@ internal fun HomeContent(
                     Column(Modifier.fillParentMaxHeight()) {
                         categoryControls()
                         CategoryResultGrid(
-                            title = appCatalogText(selectedType.title),
+                            title = appCatalogText(selectedType.title, selectedType.titleFr),
                             rows = rows,
                             resultCount = resultCount,
                             columns = columns,

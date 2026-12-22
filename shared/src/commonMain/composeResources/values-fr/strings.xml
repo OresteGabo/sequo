@@ -185,13 +185,17 @@
     <string name="bargain_detail_default">Envoyez une offre puis actualisez pour voir la réponse du vendeur. Seul un prix accepté peut être utilisé dans le panier.</string>
     <string name="bargain_attempts_remaining">Essais restants</string>
     <string name="bargain_locked_price">Prix verrouille</string>
+    <string name="bargain_locked_base_price">Prix de base convenu</string>
+    <string name="bargain_offer_pricing">L’offre porte sur le prix de base. Le prix des options choisies est calculé séparément.</string>
+    <string name="bargain_selected_price">Prix convenu avec votre sélection</string>
+    <string name="bargain_selection_price_invalid">Le prix convenu ne s’applique pas à cette combinaison. Choisissez une autre taille ou couleur.</string>
     <string name="bargain_offer_label">Votre offre</string>
     <string name="bargain_submit_offer">Envoyer l'offre</string>
     <string name="bargain_disabled">La négociation est indisponible pour ce produit.</string>
     <string name="bargain_history">Historique de la négociation</string>
     <string name="bargain_offer_rejected">Ce montant n’a pas pu être proposé. Essayez un autre montant.</string>
     <string name="bargain_attempts_exhausted">Aucun essai d'offre restant.</string>
-    <string name="bargain_invalid_amount">Saisissez un montant CFA entier positif inférieur au prix affiché.</string>
+    <string name="bargain_invalid_amount">Saisissez un montant entier positif inférieur au prix de base de {price}.</string>
     <string name="home_see_all">Voir tout</string>
     <string name="home_less">Moins</string>
     <string name="home_categories">Categories</string>
@@ -939,4 +943,12 @@
     <string name="payment_check">Vérifier le paiement</string>
     <string name="payment_still_pending">Le paiement reste en attente. Si vous l’avez autorisé, patientez et vérifiez à nouveau avant de repayer.</string>
     <string name="payment_retry_failed">Impossible de vérifier ou lancer le paiement. Actualisez les commandes et réessayez.</string>
+    <string name="catalog_shop_paused">Commandes en pause</string>
+    <string name="catalog_shop_temporarily_closed">Fermeture temporaire</string>
+    <string name="catalog_shop_special_closure">Fermeture exceptionnelle</string>
+    <string name="catalog_shop_open_orders_unavailable">Ouvert · Commandes indisponibles</string>
+    <string name="checkout_delivery_blocked_items">Articles bloquant la commande</string>
+    <string name="checkout_delivery_required_express_unavailable">Ces articles nécessitent une livraison express, indisponible à cette destination.</string>
+    <string name="checkout_delivery_negotiated_price_unavailable">Le prix négocié est indisponible. Consultez à nouveau l’offre.</string>
+    <string name="catalog_product_pack_quantity">Lot de {count}</string>
 </resources>

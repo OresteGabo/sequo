@@ -1,6 +1,11 @@
 package dev.orestegabo.sequo
 
 import dev.orestegabo.sequo.core.catalog.CatalogApiClient
+import dev.orestegabo.sequo.core.catalog.CategoryBrowseFilters
+import dev.orestegabo.sequo.core.catalog.CategoryBrowseSort
+import dev.orestegabo.sequo.core.catalog.categoryBrowseChoices
+import dev.orestegabo.sequo.core.catalog.categoryListings
+import dev.orestegabo.sequo.core.catalog.filterCategoryListings
 import dev.orestegabo.sequo.core.catalog.StorefrontPhotoKind
 import dev.orestegabo.sequo.core.catalog.catalogCameraVersion
 import dev.orestegabo.sequo.core.catalog.catalogPhotoRequestUrl
@@ -9,6 +14,7 @@ import dev.orestegabo.sequo.core.catalog.marketShopDirectory
 import dev.orestegabo.sequo.core.catalog.searchProducts
 import dev.orestegabo.sequo.core.catalog.selectedColor
 import dev.orestegabo.sequo.core.catalog.storefrontPhotoUrl
+import dev.orestegabo.sequo.core.catalog.thumbnailFor
 import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.ui.markets.marketKey
 import io.ktor.client.HttpClient
@@ -87,6 +93,39 @@ class CatalogApiClientTest {
         }
     }
 
+    @Test fun taxonomyKeysDriveFiltersAndBilingualSearchWhileLegacyLabelsStayDiscoverable() = runBlocking {
+        fun offer(id: String, name: String, fields: String) =
+            """{"id":"$id","merchantId":"merchant-new","name":"$name","priceCfa":2000,${fields.removeSurrounding("{", "}")}}"""
+        val shoe = offer("shoe", "Sprint ZX", """{"category":"footwear","subcategory":"Trainers"}""")
+        val meal = offer("meal", "Plat du chef", """{"category":"food","subcategory":"hot-meals","preparationNotesAllowed":true}""")
+        val grain = offer("grain", "Mil entier", """{"category":"grocery","subcategory":"Pantry","packQuantity":3}""")
+        val legacy = offer("legacy", "Atelier test", """{"category":"grocery","subcategory":"Legacy shelf"}""")
+        val products = listOf(shoe, meal, grain, legacy).joinToString(",")
+        val payload = response(merchantProducts = products, globalProducts = products).dropLast(1) + """,
+            "categories":[
+                {"key":"footwear","title":"Footwear","titleFr":"Chaussures","aliases":["shoes"],
+                 "supportLabel":"Shoes","accentHex":"#224433","subcategories":[{"key":"sneakers","title":"Sneakers","titleFr":"Baskets","aliases":["trainers"]}]},
+                {"key":"food","title":"Food","titleFr":"Restauration","supportLabel":"Hot food","accentHex":"#224433",
+                 "subcategories":[{"key":"hot-meals","title":"Hot meals","titleFr":"Plats chauds"}]},
+                {"key":"grocery","title":"Grocery","titleFr":"Épicerie","supportLabel":"Groceries","accentHex":"#224433",
+                 "subcategories":[{"key":"pantry","title":"Pantry","titleFr":"Épicerie sèche"}]}
+            ]}"""
+        withCatalog(payload) { client ->
+            val snapshot = client.home()
+            assertEquals(listOf("shoe"), snapshot.searchProducts("Chaussures Baskets").map { it.product.id })
+            assertEquals(listOf("shoe"), snapshot.searchProducts("trainers").map { it.product.id })
+            assertEquals(listOf("meal"), snapshot.searchProducts("plats chauds").map { it.product.id })
+            assertEquals(listOf("grain"), snapshot.searchProducts("epicerie seche").map { it.product.id })
+            assertEquals(listOf("legacy"), snapshot.searchProducts("legacy shelf").map { it.product.id })
+            val grocery = snapshot.categoryListings("grocery")
+            val filtered = filterCategoryListings(grocery, CategoryBrowseFilters(productType = "pantry"), CategoryBrowseSort.Featured)
+            assertEquals(listOf("grain"), filtered.map { it.product.id })
+            assertEquals(3, filtered.single().product.packQuantity)
+            assertEquals("Baskets", categoryBrowseChoices(snapshot.categoryListings("footwear")).productTypeLabels["sneakers"]?.titleFr)
+            assertTrue(snapshot.categoryListings("food").single().product.preparationNotesAllowed)
+        }
+    }
+
     @Test fun missingPriceIsDistinguishedFromAnExplicitZeroForSearchSorting() = runBlocking {
         val missing = product.replace("2200", "null")
         withCatalog(response(merchantProducts = missing, globalProducts = missing)) { client ->
@@ -112,6 +151,36 @@ class CatalogApiClientTest {
             val expected = listOf(cover, firstSupplement, secondSupplement)
             assertEquals(expected, catalog.products.single().product.catalogPhotoSources())
             assertEquals(expected, catalog.shops.single().products.single().catalogPhotoSources())
+        }
+    }
+
+    @Test fun listImagesUseOnlyTheMatchingThumbnailAndKeepOriginalGalleryUrls() = runBlocking {
+        val cover = "/api/catalog/products/product-new/image"
+        val thumbnail = "$cover?variant=thumbnail"
+        val supplement = "https://fixtures.invalid/detail.jpg"
+        val withThumbnail = product.dropLast(1) + """,
+            "imageUrl":"$cover","imageUrls":["$cover","$supplement"],"thumbnailUrl":"$thumbnail",
+            "cameraVerified":true,"capturedAtLabel":"2026-11-09T12:00:00Z"}"""
+        val shopLogo = "/api/catalog/merchant-images/merchant-new/logo/01234567-89ab-cdef-0123-456789abcdef"
+        withCatalog(response(extra = ",\"logoUrl\":\"$shopLogo\",\"logoThumbnailUrl\":\"$shopLogo?variant=thumbnail\"",
+            merchantProducts = withThumbnail, globalProducts = withThumbnail)) { client ->
+            val snapshot = client.home()
+            val item = snapshot.products.single().product
+            val shop = snapshot.shops.single()
+            val root = NetworkConfig.BaseUrl.trimEnd('/')
+            assertEquals(listOf(cover, supplement), item.catalogPhotoSources())
+            assertEquals(thumbnail, item.thumbnailFor(cover))
+            val originalRequest = catalogPhotoRequestUrl(item.id, cover, item.catalogCameraVersion)!!
+            val version = originalRequest.substringAfter("?v=")
+            assertEquals("$root$thumbnail&v=$version", catalogPhotoRequestUrl(item.id, thumbnail, item.catalogCameraVersion))
+            assertNull(item.thumbnailFor(supplement))
+            assertNull(item.copy(thumbnailUrl = "/api/catalog/products/another/image?variant=thumbnail").thumbnailFor(cover))
+            assertNull(catalogPhotoRequestUrl(item.id, "$thumbnail&redirect=other"))
+            assertEquals("$root$shopLogo?variant=thumbnail", shop.storefrontPhotoUrl(StorefrontPhotoKind.Logo, thumbnail = true))
+            assertEquals("$root$shopLogo", shop.storefrontPhotoUrl(StorefrontPhotoKind.Logo))
+        }
+        withCatalog(response()) { client ->
+            assertNull(client.home().products.single().product.thumbnailFor(cover))
         }
     }
 

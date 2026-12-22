@@ -234,20 +234,21 @@ internal fun SequoShell(
         selections: List<ProductOptionSelection>,
         bargainingThreadId: String? = null,
         preparationNote: String? = null,
+        addedQuantity: Int = 1,
     ): CartSnapshot {
         val saved = cartClient.cart(token)
         val quantity = saved.findLine(productId, selections, bargainingThreadId, includeSaved = true, preparationNote = preparationNote)?.quantity ?: 0
-        return cartClient.put(token, productId, quantity + 1, selections, bargainingThreadId, preparationNote).also {
+        return cartClient.put(token, productId, quantity + addedQuantity, selections, bargainingThreadId, preparationNote).also {
             if (tapFeedback) runCatching { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
         }
     }
 
-    suspend fun addConfiguredProduct(productId: String, selections: List<ProductOptionSelection>, preparationNote: String?): Int? {
+    suspend fun addConfiguredProduct(productId: String, selections: List<ProductOptionSelection>, preparationNote: String?, quantity: Int): Int? {
         if (isGuest) {
             onSignInRequested()
             return null
         }
-        val saved = checkNotNull(changeCart { saveProduct(it, productId, selections, preparationNote = preparationNote) })
+        val saved = checkNotNull(changeCart { saveProduct(it, productId, selections, preparationNote = preparationNote, addedQuantity = quantity) })
         val line = checkNotNull(saved.findLine(productId, selections, preparationNote = preparationNote))
         return checkNotNull(line.lineTotalCfa) / line.quantity
     }
@@ -871,7 +872,7 @@ internal fun SequoContentStage(
     onCategoryUsed: (String) -> Unit,
     onToggleCategoryPinned: (String) -> Unit,
     onAddProduct: (String) -> Unit,
-    onAddCustomized: suspend (String, List<ProductOptionSelection>, String?) -> Int?,
+    onAddCustomized: suspend (String, List<ProductOptionSelection>, String?, Int) -> Int?,
     onAddNegotiated: suspend (String, List<ProductOptionSelection>, String, String?) -> Int?,
     bargainingRepository: BargainingRepository?,
     catalogState: CatalogUiState,
@@ -930,25 +931,24 @@ internal fun SequoContentStage(
             )
         }
     } else if (selectedProductListing != null || previousCartLine != null) {
-        ProductDetailScreenColumn(modifier = modifier) {
-            ProductDetailContent(
-                listing = selectedProductListing,
-                notificationThread = notificationThread,
-                loadProduct = catalogClient::product,
-                loadShop = catalogClient::shop,
-                onBargainingEligibilityChanged = onReloadCatalog,
-                categoryTitles = catalogContext?.categories.orEmpty().associate { it.key to it.title },
-                previousCartLine = previousCartLine,
-                onCloseProduct = onCloseProduct,
-                onAddCustomized = onAddCustomized,
-                allShops = catalogContext?.shops.orEmpty(),
-                onAddProduct = onAddProduct,
-                onProductSelected = onProductSelected,
-                bargainingRepository = bargainingRepository,
-                onSignInRequested = onSignInRequested,
-                onAddNegotiated = onAddNegotiated,
-            )
-        }
+        ProductDetailContent(
+            listing = selectedProductListing,
+            notificationThread = notificationThread,
+            loadProduct = catalogClient::product,
+            loadShop = catalogClient::shop,
+            onBargainingEligibilityChanged = onReloadCatalog,
+            categoryTitles = catalogContext?.categories.orEmpty().associate { it.key to appCatalogText(it.title, it.titleFr) },
+            previousCartLine = previousCartLine,
+            onCloseProduct = onCloseProduct,
+            onAddCustomized = onAddCustomized,
+            allShops = catalogContext?.shops.orEmpty(),
+            onAddProduct = onAddProduct,
+            onProductSelected = onProductSelected,
+            bargainingRepository = bargainingRepository,
+            onSignInRequested = onSignInRequested,
+            onAddNegotiated = onAddNegotiated,
+            modifier = modifier,
+        )
     } else if (needsCatalog && catalogState is CatalogUiState.Loading) {
         SequoScreenColumn(modifier = modifier) {
             SequoCatalogLoadingSkeleton()
@@ -1145,20 +1145,6 @@ internal fun SequoScreenColumn(
             .verticalScroll(scrollState)
             .padding(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        content = content,
-    )
-}
-
-@Composable
-internal fun ProductDetailScreenColumn(
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = SequoDesign.SectionGap),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
         content = content,
     )
 }

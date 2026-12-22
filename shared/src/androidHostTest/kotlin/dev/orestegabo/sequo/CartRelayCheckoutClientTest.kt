@@ -1,6 +1,8 @@
 package dev.orestegabo.sequo
 
 import dev.orestegabo.sequo.core.catalog.CartApiClient
+import dev.orestegabo.sequo.core.catalog.CartItemBlock
+import dev.orestegabo.sequo.core.catalog.CartItemsBlocked
 import dev.orestegabo.sequo.core.catalog.DeliveryModeRequired
 import dev.orestegabo.sequo.core.catalog.DeliveryOptionUnavailable
 import dev.orestegabo.sequo.core.catalog.MerchantNotAcceptingOrders
@@ -37,6 +39,20 @@ class CartRelayCheckoutClientTest {
                 client.quote("customer-fixture", addressId = "address-1")
             }
             assertEquals(listOf("cart-closed"), closed.cartItemIds)
+            responseBody = """{"code":"merchant_not_accepting_orders","details":{"items":[
+                {"cartItemId":"cart-closed","productName":"Grilled chicken","reason":"CLOSED_BY_EXCEPTION"}
+            ]}}"""
+            val specialClosure = assertFailsWith<MerchantNotAcceptingOrders> {
+                client.quote("customer-fixture", addressId = "address-1")
+            }
+            assertEquals(listOf(CartItemBlock("cart-closed", "Grilled chicken", "CLOSED_BY_EXCEPTION")), specialClosure.items)
+            responseBody = """{"code":"product_out_of_stock","details":{"items":[
+                {"cartItemId":"cart-sold","productName":"Woven basket","reason":"product_out_of_stock"}
+            ]}}"""
+            val stock = assertFailsWith<CartItemsBlocked> {
+                client.quote("customer-fixture", addressId = "address-1")
+            }
+            assertEquals(listOf(CartItemBlock("cart-sold", "Woven basket", "product_out_of_stock")), stock.items)
             responseBody = """{"code":"delivery_mode_required","details":{"unavailableDeliveryModes":[
                 {"id":"EXPRESS","reason":"STORE_CLOSED","cartItemIds":["cart-closed"]},
                 {"id":"DEFERRED","reason":"ITEMS_NOT_SUPPORTED","cartItemIds":["cart-fresh"]}

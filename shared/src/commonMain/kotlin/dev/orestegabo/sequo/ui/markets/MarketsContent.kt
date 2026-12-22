@@ -26,7 +26,7 @@ import dev.orestegabo.sequo.core.catalog.MarketShopDirectorySort
 import dev.orestegabo.sequo.core.catalog.WeeklyMarketRanking
 import dev.orestegabo.sequo.core.catalog.marketDiscovery
 import dev.orestegabo.sequo.core.catalog.marketShopDirectory
-import dev.orestegabo.sequo.data.productSubcategory
+import dev.orestegabo.sequo.data.productSubcategoryKey
 import dev.orestegabo.sequo.data.productSubcategoriesFor
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.feature.settings.AppLanguage
@@ -121,7 +121,7 @@ internal fun MarketsContent(
 
     val selectedType = catalog.categoryFor(selectedTypeKey)
     val shopsByType = catalog.browseShops(selectedTypeKey, browseMode)
-    val subcategories = listOf("All") + productSubcategoriesFor(shopsByType)
+    val subcategories = productSubcategoriesFor(shopsByType.flatMap { it.products })
     val areaShops = if (selectedArea == "All Lome") {
         shopsByType
     } else {
@@ -131,7 +131,7 @@ internal fun MarketsContent(
     }
     val filteredShops = areaShops.filter { shop ->
         selectedSubcategory == "All" || shop.products.any { product ->
-            productSubcategory(product) == selectedSubcategory
+            productSubcategoryKey(product).equals(selectedSubcategory, ignoreCase = true)
         }
     }
     val visibleShops = when (selectedSort) {
@@ -145,7 +145,7 @@ internal fun MarketsContent(
 
     MarketCategoryRail(catalog, selectedTypeKey, categoryScroll, onCategorySelected)
     MarketSortBar(
-        categoryTitle = if (selectedTypeKey.isBlank()) appText(Res.string.browse_all_categories) else appCatalogText(selectedType.title),
+        categoryTitle = if (selectedTypeKey.isBlank()) appText(Res.string.browse_all_categories) else appCatalogText(selectedType.title, selectedType.titleFr),
         visibleCount = visibleShops.size,
         selectedSort = selectedSort,
         onSortSelected = { selectedSort = it },
@@ -153,7 +153,8 @@ internal fun MarketsContent(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CatalogFilterMenu(
             title = appText(Res.string.browse_product_type),
-            categories = subcategories,
+            categories = listOf("All") + subcategories.map { it.key },
+            labels = subcategories.associate { it.key to appCatalogText(it.title, it.titleFr) },
             selectedCategory = selectedSubcategory,
             onCategorySelected = { selectedSubcategory = it },
             expanded = subcategoryFiltersExpanded,
@@ -224,7 +225,7 @@ private fun MarketCategoryRail(
         FilterChip(selected = selectedTypeKey.isBlank(), onClick = { onCategorySelected("") }, label = { Text(appText(Res.string.browse_all_categories)) })
         catalog.categories.forEach { category ->
             FilterChip(selected = selectedTypeKey == category.key, onClick = { onCategorySelected(category.key) },
-                label = { Text(appCatalogText(category.title)) })
+                label = { Text(appCatalogText(category.title, category.titleFr)) })
         }
     }
 }
@@ -250,7 +251,7 @@ internal fun MarketShopDirectory(
         catalog.marketShopDirectory(area, categoryKey, onlyOpen, sort)
     }
     val allCategoriesLabel = appText(Res.string.browse_all_categories)
-    val categoryLabels = directory.categories.associate { it.key to appCatalogText(it.title) } +
+    val categoryLabels = directory.categories.associate { it.key to appCatalogText(it.title, it.titleFr) } +
         ("" to allCategoriesLabel)
     val allAreasLabel = appText(Res.string.market_all_areas)
     val visible = directory.shops

@@ -18,11 +18,14 @@ internal fun CatalogSnapshot.searchProducts(query: String): List<SequoProductLis
             } else null
         }
         val category = categories.firstOrNull { it.key == record.category }
+        val subcategory = category?.subcategories?.firstOrNull { it.key == record.subcategory }
         val searchable = listOfNotNull(
             record.product.name, record.product.detail, record.product.label,
             record.product.productReference?.name, record.product.productReference?.aliases?.joinToString(" "),
             record.product.optionHint, record.subcategory, record.category,
-            category?.title, shop.name, shop.area, shop.kind,
+            category?.title, category?.titleFr, category?.aliases?.joinToString(" "),
+            subcategory?.title, subcategory?.titleFr, subcategory?.aliases?.joinToString(" "),
+            shop.name, shop.area, shop.kind,
         ).joinToString(" ").searchText()
         if (terms.all(searchable::contains)) SequoProductListing(shop, record.product) else null
     }.distinctBy { it.product.id }

@@ -176,7 +176,7 @@ private fun String.toPdfAscii(): String =
         if (character.code in 32..126) character else '-'
     }.joinToString(separator = "")
 
-private fun topViewController(): UIViewController? {
+internal fun topViewController(): UIViewController? {
     val rootController = UIApplication.sharedApplication.keyWindow?.rootViewController ?: return null
     var topController = rootController
     while (topController.presentedViewController != null) {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -50,7 +51,8 @@ import dev.orestegabo.sequo.core.catalog.DeliveryModeRequired
 import dev.orestegabo.sequo.core.catalog.DeliveryModeRestriction
 import dev.orestegabo.sequo.core.catalog.DeliveryOptionUnavailable
 import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
-import dev.orestegabo.sequo.core.catalog.MerchantNotAcceptingOrders
+import dev.orestegabo.sequo.core.catalog.CartItemBlock
+import dev.orestegabo.sequo.core.catalog.CartItemsBlocked
 import dev.orestegabo.sequo.core.catalog.RelayDestination
 import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.core.network.SequoApiException
@@ -275,9 +277,13 @@ internal fun BasketContent(
             } else {
                 quoteFailure = QuoteFailure.Unavailable
             }
-        } catch (problem: MerchantNotAcceptingOrders) {
+        } catch (problem: CartItemsBlocked) {
             deliveryChoices = null
-            quoteFailure = QuoteFailure.MerchantPaused(problem.cartItemIds)
+            val items = problem.items.ifEmpty {
+                cart.items.filter { it.id in problem.cartItemIds || it.product.id == problem.productId }
+                    .map { CartItemBlock(it.id, it.product.name, problem.code) }
+            }
+            quoteFailure = QuoteFailure.BlockedItems(items, problem.code)
             requestedStep = CheckoutStep.Delivery
         } catch (problem: DeliveryModeRequired) {
             deliveryChoices = null
@@ -315,12 +321,11 @@ internal fun BasketContent(
         }
     }
     val deliveryRetryAvailable = if (relayPickup) !relayBlocked && (quoteFailed || relaysFailed) else quoteFailed || addressesFailed
-    val blockedArticles = cart.items.filter { line ->
-        line.id in (quoteFailure as? QuoteFailure.MerchantPaused)?.cartItemIds.orEmpty()
-    }
+    val blockedArticles = (quoteFailure as? QuoteFailure.BlockedItems)?.items.orEmpty()
     val incompatibleModes = (quoteFailure as? QuoteFailure.IncompatibleModes)?.modes
     val quoteFailureMessage = when {
-        quoteFailure is QuoteFailure.MerchantPaused -> Res.string.cart_merchant_not_accepting_orders
+        (quoteFailure as? QuoteFailure.BlockedItems)?.code == "merchant_not_accepting_orders" -> Res.string.cart_merchant_not_accepting_orders
+        quoteFailure is QuoteFailure.BlockedItems -> Res.string.cart_review_unavailable
         incompatibleModes != null -> Res.string.checkout_delivery_no_compatible_mode
         relayPickup -> Res.string.cart_relay_quote_failed
         else -> Res.string.cart_quote_failed
@@ -818,7 +823,12 @@ private fun CheckoutActionDock(
             ) {
                 if (amount != null) {
                     if (cartSummary) CheckoutCartSummary(amount)
-                    else CartAmount(appText(Res.string.basket_payment_total), amount, strong = true)
+                    else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(appText(Res.string.basket_payment_total), Modifier.weight(1f),
+                            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Text(formatCfa(amount), style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold, color = colors.onSurface)
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth(),
@@ -830,7 +840,7 @@ private fun CheckoutActionDock(
                             onClick = onBack,
                             enabled = !submitting,
                             modifier = Modifier.size(48.dp),
-                            shape = SequoDesign.ControlShape,
+                            shape = CircleShape,
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, appText(Res.string.cd_back))
                         }
@@ -1034,7 +1044,7 @@ private fun CheckoutOrderSummary(quote: CartQuote, cart: CartSnapshot, usePoints
 
 private sealed interface QuoteFailure {
     data object Unavailable : QuoteFailure
-    data class MerchantPaused(val cartItemIds: List<String>) : QuoteFailure
+    data class BlockedItems(val items: List<CartItemBlock>, val code: String) : QuoteFailure
     data class IncompatibleModes(val modes: List<DeliveryModeRestriction>) : QuoteFailure
 }
 

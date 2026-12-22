@@ -1,6 +1,8 @@
 package dev.orestegabo.sequo.core.catalog
 
-import dev.orestegabo.sequo.data.productSubcategory
+import dev.orestegabo.sequo.data.productSubcategoryKey
+import dev.orestegabo.sequo.data.productSubcategoriesFor
+import dev.orestegabo.sequo.model.CatalogSubcategory
 import dev.orestegabo.sequo.model.SequoProduct
 import dev.orestegabo.sequo.model.SequoProductListing
 
@@ -33,6 +35,7 @@ internal data class CategoryBrowseChoices(
     val sizes: List<String>,
     val colors: List<String>,
     val canFilterOpenShops: Boolean,
+    val productTypeLabels: Map<String, CatalogSubcategory> = emptyMap(),
 )
 
 internal fun CatalogSnapshot.categoryListings(categoryKey: String): List<SequoProductListing> =
@@ -45,13 +48,15 @@ internal fun categoryBrowseChoices(listings: List<SequoProductListing>): Categor
         listing.product.merchantId.filterValue()?.let { CategoryBrowseShop(it, listing.shop.name) }
     }.distinctBy { it.id }
         .sortedWith(compareBy<CategoryBrowseShop> { it.name.lowercase() }.thenBy { it.id })
+    val subcategories = productSubcategoriesFor(listings.map { it.product })
     return CategoryBrowseChoices(
-        productTypes = listings.asSequence().map { productSubcategory(it.product) }.browseLabels(),
+        productTypes = subcategories.map { it.key },
         shops = shops,
         areas = listings.asSequence().mapNotNull { it.shop.area }.browseLabels(),
         sizes = listings.asSequence().flatMap { it.product.activeOptionNames("SIZE") }.browseLabels(),
         colors = listings.asSequence().flatMap { it.product.activeOptionNames("COLOR") }.browseLabels(),
         canFilterOpenShops = listings.any { it.isOpenShop() },
+        productTypeLabels = subcategories.associateBy { it.key },
     )
 }
 
@@ -69,7 +74,7 @@ internal fun filterCategoryListings(
     val priceRange = (filters.minPriceCfa ?: Int.MIN_VALUE)..(filters.maxPriceCfa ?: Int.MAX_VALUE)
     val filtered = listings.filter { listing ->
         val product = listing.product
-        (type == null || productSubcategory(product).trim().equals(type, ignoreCase = true)) &&
+        (type == null || productSubcategoryKey(product).equals(type, ignoreCase = true)) &&
             (shopId == null || product.merchantId == shopId) &&
             (area == null || listing.shop.area?.trim().equals(area, ignoreCase = true)) &&
             (size == null || product.activeOptionNames("SIZE").any { it.trim().equals(size, ignoreCase = true) }) &&

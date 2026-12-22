@@ -81,12 +81,18 @@ internal data class SequoProduct(
     val categoryKey: String? = null,
     val canAcceptOrders: Boolean? = null,
     val orderingMode: String? = null,
+    val subcategoryTitle: String? = null,
+    val subcategoryTitleFr: String? = null,
+    val packQuantity: Int? = null,
+    val thumbnailUrl: String? = null,
+    val variantMatrix: ProductVariantMatrix? = null,
 ) {
     val needsDetailsBeforeAdding: Boolean
         get() = customizations.isNotEmpty() || preparationNotesAllowed
 
     val requiredChoicesUnavailable: Boolean
-        get() = customizations.any { group -> group.options.count { it.active } < group.minChoices }
+        get() = customizations.any { group -> group.options.count { it.active } < group.minChoices } ||
+            (variantMatrix?.enforceCombinations == true && variantMatrix.combinations.none { it.available })
 
     val availableForPurchase: Boolean
         get() = !outOfStock && !requiredChoicesUnavailable && canAcceptOrders != false
@@ -115,6 +121,9 @@ internal data class SequoShop(
     val publicReference: String? = null,
     val canAcceptOrders: Boolean? = null,
     val scheduledDeliveryOnly: Boolean = false,
+    val orderingStatus: String? = null,
+    val logoThumbnailUrl: String? = null,
+    val coverThumbnailUrl: String? = null,
 )
 
 internal data class SequoProductListing(
@@ -127,6 +136,17 @@ internal data class SequoShopType(
     val title: String,
     val supportLabel: String,
     val accent: Color,
+    val titleFr: String? = null,
+    val aliases: List<String> = emptyList(),
+    val subcategories: List<CatalogSubcategory> = emptyList(),
+)
+
+@Serializable
+internal data class CatalogSubcategory(
+    val key: String,
+    val title: String,
+    val titleFr: String? = null,
+    val aliases: List<String> = emptyList(),
 )
 
 internal data class SequoPromo(
@@ -142,6 +162,7 @@ internal data class ProductOption(
     val id: String, val name: String, val priceDeltaCfa: Int, val active: Boolean,
     val measureAmount: String? = null,
     val imageUrl: String? = null,
+    val thumbnailUrl: String? = null,
 )
 
 @Serializable
@@ -152,6 +173,21 @@ internal data class ProductOptionGroup(
 
 @Serializable
 internal data class ProductOptionSelection(val groupId: String, val optionIds: Set<String>)
+
+@Serializable
+internal data class ProductVariantMatrix(
+    val combinations: List<ProductVariantCombination> = emptyList(),
+    val enforceCombinations: Boolean = false,
+    val defaultColorOptionId: String? = null,
+)
+
+@Serializable
+internal data class ProductVariantCombination(
+    val sizeOptionId: String,
+    val colorOptionId: String,
+    val available: Boolean,
+    val priceDeltaCfa: Int = 0,
+)
 
 internal data class BasketEntry(
     val shop: SequoShop,

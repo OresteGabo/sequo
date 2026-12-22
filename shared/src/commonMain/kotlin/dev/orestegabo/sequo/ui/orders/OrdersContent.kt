@@ -414,7 +414,13 @@ internal fun OrdersContent(
                     if (row.lines.isNotEmpty()) HorizontalDivider()
                     for (line in row.lines) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("${line.quantity} × ${line.productName}", style = MaterialTheme.typography.bodyMedium)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("${line.quantity} × ${line.productName}", Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium)
+                                line.lineTotalCfa?.let { paidTotal ->
+                                    Text(formatCfa(paidTotal), style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
                             line.optionLabel?.takeIf(String::isNotBlank)?.let { label ->
                                 Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }

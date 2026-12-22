@@ -18,18 +18,35 @@ internal data class ProductColorSelection(
     val optionId: String,
     val name: String,
     val imageSource: String?,
+    val thumbnailSource: String?,
 )
 
 internal fun SequoProduct.selectedColor(selected: Map<String, Set<String>>): ProductColorSelection? =
     selectedColor(id, customizations, selected)
 
-internal fun CartLine.thumbnailPhotoSource(catalogProduct: SequoProduct?): String? =
-    selectedColor(product.id, product.customizations, selections.associate { it.groupId to it.optionIds })?.imageSource
+internal fun SequoProduct.thumbnailFor(source: String?): String? =
+    matchingProductThumbnail(id, source, thumbnailUrl)
+        ?: customizations.asSequence().filter { it.type == "COLOR" }.flatMap { it.options.asSequence() }
+            .firstNotNullOfOrNull { option ->
+                if (option.imageUrl == source) matchingProductThumbnail(id, source, option.thumbnailUrl) else null
+            }
+
+internal fun CartLine.thumbnailPhotoSource(catalogProduct: SequoProduct?): String? {
+    val color = selectedColor(product.id, product.customizations, selections.associate { it.groupId to it.optionIds })
+    val source = color?.imageSource
         ?: (listOfNotNull(product.imageUrl) + product.imageUrls)
             .asSequence()
             .map(String::trim)
             .firstOrNull { catalogPhotoRequestUrl(product.id, it) != null }
         ?: catalogProduct?.catalogPhotoSources()?.firstOrNull()
+    return color?.thumbnailSource
+        ?: matchingProductThumbnail(product.id, source, product.thumbnailUrl)
+        ?: catalogProduct?.thumbnailFor(source)
+        ?: source
+}
+
+private fun matchingProductThumbnail(productId: String, source: String?, thumbnailUrl: String?): String? =
+    thumbnailUrl?.takeIf { source != null && isManagedProductPhoto(productId, source) && it == "$source?variant=thumbnail" }
 
 internal fun SequoProduct.imageColorGroups(): List<ProductOptionGroup> =
     customizations.filter { group ->
@@ -58,7 +75,8 @@ private fun selectedColor(
     val colors = customizations.filter { it.type == "COLOR" }.mapNotNull { group ->
         val optionId = selected[group.id]?.singleOrNull() ?: return@mapNotNull null
         val option = group.options.singleOrNull { it.id == optionId && it.active } ?: return@mapNotNull null
-        ProductColorSelection(group.id, optionId, option.name, colorPhotoSource(productId, option))
+        val source = colorPhotoSource(productId, option)
+        ProductColorSelection(group.id, optionId, option.name, source, matchingProductThumbnail(productId, source, option.thumbnailUrl))
     }
     return colors.firstOrNull { it.imageSource != null } ?: colors.firstOrNull()
 }
@@ -68,13 +86,27 @@ internal val SequoProduct.catalogCameraVersion: Instant?
         runCatching { Instant.parse(label) }.getOrNull()
     }
 
-internal fun catalogPhotoRequestUrl(productId: String, source: String?, cameraVersion: Instant? = null): String? =
-    when {
-        source == "/api/catalog/products/$productId/image" -> {
+internal fun catalogPhotoRequestUrl(productId: String, source: String?, cameraVersion: Instant? = null): String? {
+    if (source == null) return null
+    val original = source.removeSuffix("?variant=thumbnail")
+    return when {
+        isManagedProductPhoto(productId, original) -> {
             val url = NetworkConfig.BaseUrl.trimEnd('/') + source
-            if (cameraVersion == null) url
-            else "$url?v=${cameraVersion.epochSeconds}.${cameraVersion.nanosecondsOfSecond}"
+            if (cameraVersion == null) url else {
+                val separator = if (source == original) '?' else '&'
+                "$url${separator}v=${cameraVersion.epochSeconds}.${cameraVersion.nanosecondsOfSecond}"
+            }
         }
-        source?.startsWith("https://") == true -> source
+        source.startsWith("https://") -> source
         else -> null
     }
+}
+
+private val galleryImageRoute = Regex("/gallery/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/image")
+
+private fun isManagedProductPhoto(productId: String, source: String): Boolean {
+    val prefix = "/api/catalog/products/$productId"
+    if (!source.startsWith(prefix)) return false
+    val route = source.removePrefix(prefix)
+    return route == "/image" || galleryImageRoute.matches(route)
+}

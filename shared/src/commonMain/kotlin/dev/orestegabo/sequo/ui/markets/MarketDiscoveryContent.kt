@@ -63,6 +63,10 @@ import dev.orestegabo.sequo.ui.catalog.shopPreviewPhotos
 import sequo.shared.generated.resources.Res
 import sequo.shared.generated.resources.home_see_all
 import sequo.shared.generated.resources.catalog_shop_not_accepting_orders
+import sequo.shared.generated.resources.catalog_shop_open_orders_unavailable
+import sequo.shared.generated.resources.catalog_shop_paused
+import sequo.shared.generated.resources.catalog_shop_special_closure
+import sequo.shared.generated.resources.catalog_shop_temporarily_closed
 import sequo.shared.generated.resources.catalog_shop_scheduled_only
 import sequo.shared.generated.resources.market_open_now
 
@@ -314,6 +318,12 @@ private val ClosedShopStatuses = setOf("closed", "closed now", "fermé", "ferme"
 @Composable
 internal fun marketShopOrdersLabel(shop: SequoShop): String? {
     if (shop.scheduledDeliveryOnly) return appText(Res.string.catalog_shop_scheduled_only)
+    when (shop.orderingStatus) {
+        "PAUSED", "NOT_ACCEPTING_ORDERS" -> return appText(Res.string.catalog_shop_paused)
+        "TEMPORARILY_CLOSED" -> return appText(Res.string.catalog_shop_temporarily_closed)
+        "CLOSED_BY_EXCEPTION" -> return appText(Res.string.catalog_shop_special_closure)
+        "OPEN" -> if (shop.canAcceptOrders == false) return appText(Res.string.catalog_shop_open_orders_unavailable)
+    }
     val french = LocalAppLanguage.current == AppLanguage.French
     val status = shop.openStatus?.trim()?.takeIf(String::isNotEmpty)
     return when (shop.canAcceptOrders) {

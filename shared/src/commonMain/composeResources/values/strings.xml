@@ -185,13 +185,17 @@
     <string name="bargain_detail_default">Send an offer and refresh for the seller’s reply. Only an accepted price can be used in the basket.</string>
     <string name="bargain_attempts_remaining">Attempts left</string>
     <string name="bargain_locked_price">Locked price</string>
+    <string name="bargain_locked_base_price">Agreed base price</string>
+    <string name="bargain_offer_pricing">Offers apply to the base price. Your selected options are priced separately.</string>
+    <string name="bargain_selected_price">Agreed price with your selection</string>
+    <string name="bargain_selection_price_invalid">The agreed price cannot be used with this combination. Choose a different size or color.</string>
     <string name="bargain_offer_label">Your offer</string>
     <string name="bargain_submit_offer">Submit offer</string>
     <string name="bargain_disabled">Bargaining is unavailable for this product.</string>
     <string name="bargain_history">Negotiation history</string>
     <string name="bargain_offer_rejected">This amount could not be offered. Try a different amount.</string>
     <string name="bargain_attempts_exhausted">No offer attempts remain.</string>
-    <string name="bargain_invalid_amount">Enter a positive whole-CFA amount below the listed price.</string>
+    <string name="bargain_invalid_amount">Enter a positive whole-CFA amount below the base price of {price}.</string>
     <string name="home_see_all">See all</string>
     <string name="home_less">Less</string>
     <string name="home_categories">Categories</string>
@@ -939,4 +943,12 @@
     <string name="payment_check">Check payment</string>
     <string name="payment_still_pending">Payment is not confirmed yet. If you authorized it, wait and check again before paying again.</string>
     <string name="payment_retry_failed">Unable to check or start payment. Refresh Orders and try again.</string>
+    <string name="catalog_shop_paused">Orders paused</string>
+    <string name="catalog_shop_temporarily_closed">Temporarily closed</string>
+    <string name="catalog_shop_special_closure">Closed for special hours</string>
+    <string name="catalog_shop_open_orders_unavailable">Open · Ordering unavailable</string>
+    <string name="checkout_delivery_blocked_items">Items blocking checkout</string>
+    <string name="checkout_delivery_required_express_unavailable">These items need express delivery, which is unavailable at this destination.</string>
+    <string name="checkout_delivery_negotiated_price_unavailable">The negotiated price is unavailable. Review the offer again.</string>
+    <string name="catalog_product_pack_quantity">Pack of {count}</string>
 </resources>

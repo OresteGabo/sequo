@@ -197,7 +197,10 @@ private fun CategoryFilterSheet(
                             val field = Modifier.weight(1f)
                             FilterChoice(
                                 appText(Res.string.browse_product_type), draft.productType,
-                                choices.productTypes.map { it to appCatalogText(it) }, field,
+                                choices.productTypes.map { key ->
+                                    val label = choices.productTypeLabels[key]
+                                    key to appCatalogText(label?.title ?: key, label?.titleFr)
+                                }, field,
                             ) { draft = draft.copy(productType = it) }
                             FilterChoice(
                                 appText(Res.string.category_filter_shop), draft.shopId,

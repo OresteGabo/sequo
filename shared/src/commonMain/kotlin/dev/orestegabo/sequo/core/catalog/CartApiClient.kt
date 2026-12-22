@@ -28,10 +28,22 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
+@Serializable
+internal data class CartItemBlock(val cartItemId: String, val productName: String, val reason: String)
+
+internal open class CartItemsBlocked(
+    cause: SequoApiException,
+    val code: String,
+    val items: List<CartItemBlock>,
+    val cartItemIds: List<String>,
+    val productId: String? = null,
+) : Exception(cause)
+
 internal class MerchantNotAcceptingOrders(
     cause: SequoApiException,
-    val cartItemIds: List<String> = emptyList(),
-) : Exception(cause)
+    cartItemIds: List<String> = emptyList(),
+    items: List<CartItemBlock> = emptyList(),
+) : CartItemsBlocked(cause, "merchant_not_accepting_orders", items, cartItemIds)
 
 internal class DeliveryOptionUnavailable(cause: SequoApiException) : Exception(cause)
 
@@ -46,6 +58,8 @@ private data class CartQuoteRejection(val code: String, val details: CartQuoteRe
 @Serializable
 private data class CartQuoteRejectionDetails(
     val cartItemIds: List<String> = emptyList(),
+    val items: List<CartItemBlock> = emptyList(),
+    val productId: String? = null,
     val unavailableDeliveryModes: List<DeliveryModeRestriction> = emptyList(),
 )
 
@@ -110,10 +124,14 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
         val rejection = error.responseBody?.let { body ->
             runCatching { defaultNetworkJson.decodeFromString<CartQuoteRejection>(body) }.getOrNull()
         }
-        throw when (rejection?.code.takeIf { error.statusCode == 400 }) {
-            "merchant_not_accepting_orders" -> MerchantNotAcceptingOrders(error, rejection?.details?.cartItemIds.orEmpty())
+        val code = rejection?.code.takeIf { error.statusCode == 400 }
+        val details = rejection?.details
+        throw when (code) {
+            "merchant_not_accepting_orders" -> MerchantNotAcceptingOrders(error, details?.cartItemIds.orEmpty(), details?.items.orEmpty())
+            "product_out_of_stock", "product_selection_unavailable", "product_unavailable", "relay_items_not_supported" ->
+                CartItemsBlocked(error, code, details?.items.orEmpty(), details?.cartItemIds.orEmpty(), details?.productId)
             "delivery_option_unavailable" -> DeliveryOptionUnavailable(error)
-            "delivery_mode_required" -> DeliveryModeRequired(error, rejection?.details?.unavailableDeliveryModes.orEmpty())
+            "delivery_mode_required" -> DeliveryModeRequired(error, details?.unavailableDeliveryModes.orEmpty())
             else -> error
         }
     }
@@ -351,6 +369,7 @@ internal data class CartProduct(
     val customizations: List<ProductOptionGroup> = emptyList(),
     val imageUrl: String? = null,
     val imageUrls: List<String> = emptyList(),
+    val thumbnailUrl: String? = null,
 )
 
 @Serializable
@@ -502,6 +521,7 @@ internal data class OrderedProduct(
     val sellerId: String? = null,
     val sellerName: String? = null,
     val productId: String? = null,
+    val lineTotalCfa: Int? = null,
 )
 
 

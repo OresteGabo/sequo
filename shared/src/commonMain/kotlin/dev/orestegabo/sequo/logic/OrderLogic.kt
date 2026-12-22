@@ -342,7 +342,9 @@ internal fun formatDistance(km: Double): String {
     return if (tenths % 10 == 0) "${tenths / 10} km" else "${tenths / 10}.${tenths % 10} km"
 }
 
-internal fun formatCfa(amount: Int): String =
+internal fun formatCfa(amount: Int): String = formatCfa(amount.toLong())
+
+internal fun formatCfa(amount: Long): String =
     amount.toString().reversed().chunked(3).joinToString(" ").reversed() + " CFA"
 
 internal fun formatCompactCfa(amount: Int): String {

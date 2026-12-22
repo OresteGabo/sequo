@@ -7,22 +7,27 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AddLocationAlt
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Button
@@ -52,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
+import dev.orestegabo.sequo.core.catalog.CartItemBlock
 import dev.orestegabo.sequo.core.catalog.CartLine
 import dev.orestegabo.sequo.core.catalog.CartQuote
 import dev.orestegabo.sequo.core.catalog.DeliveryAddressInput
@@ -76,7 +82,7 @@ internal fun CheckoutDeliveryContent(
     relayPointId: String?,
     deliveryChoices: CartQuote?,
     incompatibleModes: List<DeliveryModeRestriction>?,
-    blockedArticles: List<CartLine>,
+    blockedArticles: List<CartItemBlock>,
     selectedModeId: String?,
     deliveryModeChanged: Boolean,
     activeLines: List<CartLine>,
@@ -252,8 +258,13 @@ internal fun CheckoutDeliveryContent(
     }
 
     if (blockedArticles.isNotEmpty()) {
-        CheckoutDeliveryPanel(appText(Res.string.cart_merchant_not_accepting_orders)) {
-            for (line in blockedArticles) CheckoutRestrictedItem(line)
+        CheckoutDeliveryPanel(appText(Res.string.checkout_delivery_blocked_items)) {
+            for (item in blockedArticles) {
+                val reason = appText(checkoutBlockReason(item.reason))
+                val line = activeLines.firstOrNull { it.id == item.cartItemId }
+                if (line != null) CheckoutRestrictedItem(line, reason)
+                else CheckoutRestrictedItem(item.productName, reason)
+            }
             TextButton(onClick = onReviewCart, enabled = enabled) {
                 Text(appText(Res.string.checkout_delivery_review_cart))
             }
@@ -289,11 +300,10 @@ internal fun CheckoutDeliveryContent(
                         CheckoutDeliveryModeChoice(
                             id = id,
                             offer = offer,
-                            reason = when (restriction?.reason) {
-                                "MISSING_ITEM_WEIGHT" -> Res.string.checkout_delivery_missing_item_weight
-                                "STORE_CLOSED" -> Res.string.checkout_delivery_store_closed
-                                "ITEMS_NOT_SUPPORTED" -> Res.string.checkout_delivery_items_express_only
-                                else -> Res.string.checkout_delivery_mode_not_offered
+                            reason = when {
+                                id == "EXPRESS" && restriction?.reason == "UNAVAILABLE" && restriction.cartItemIds.isNotEmpty() ->
+                                    Res.string.checkout_delivery_required_express_unavailable
+                                else -> checkoutBlockReason(restriction?.reason)
                             },
                             blockingLines = activeLines.filter { it.id in restriction?.cartItemIds.orEmpty() },
                             selected = offer != null && id == selectedModeId,
@@ -329,8 +339,8 @@ private fun CheckoutDeliveryModeChoice(
     Surface(
         modifier = if (offer == null) modifier else modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow,
-        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
+        color = if (selected) colors.primaryContainer.copy(alpha = 0.38f) else colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.7f)),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -339,9 +349,13 @@ private fun CheckoutDeliveryModeChoice(
             ) {
                 Surface(
                     modifier = Modifier.size(36.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = if (selected) CircleShape else RoundedCornerShape(10.dp),
                     color = if (selected) colors.primary else colors.surfaceContainerHighest,
-                    contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                    contentColor = when {
+                        selected -> colors.onPrimary
+                        offer == null -> colors.onSurfaceVariant.copy(alpha = 0.68f)
+                        else -> colors.onSurfaceVariant
+                    },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(deliveryModeIcon(id), contentDescription = null, modifier = Modifier.size(20.dp))
@@ -356,13 +370,18 @@ private fun CheckoutDeliveryModeChoice(
                             appText(deliveryModeName(id)),
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleSmall,
+                            color = if (offer == null) colors.onSurfaceVariant else colors.onSurface,
                         )
-                        Text(
-                            if (offer == null) appText(Res.string.checkout_delivery_mode_unavailable) else formatCfa(offer.deliveryFeeCfa),
-                            style = MaterialTheme.typography.labelLarge,
-                            textAlign = TextAlign.End,
-                            color = if (offer == null) colors.onSurfaceVariant else colors.primary,
-                        )
+                        if (offer == null) {
+                            Surface(shape = CircleShape, color = colors.surfaceContainerHighest) {
+                                Text(appText(Res.string.checkout_delivery_mode_unavailable),
+                                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                            }
+                        } else {
+                            Text(formatCfa(offer.deliveryFeeCfa), style = MaterialTheme.typography.labelLarge,
+                                color = colors.primary, textAlign = TextAlign.End)
+                        }
                     }
                     if (offer != null) CheckoutDeliveryDetail(checkoutDeliveryEstimate(offer))
                 }
@@ -374,6 +393,8 @@ private fun CheckoutDeliveryModeChoice(
                 if (blockingLines.isNotEmpty() && onReviewCart != null) {
                     TextButton(onClick = onReviewCart, enabled = enabled) {
                         Text(appText(Res.string.checkout_delivery_review_cart))
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(17.dp))
                     }
                 }
             }
@@ -452,13 +473,7 @@ private fun CheckoutRelayEligibility(
                     fontWeight = FontWeight.SemiBold,
                 )
                 for (line in restrictedLines) {
-                    val reason = when (line.relayRestriction) {
-                        "FOOD_OR_GROCERY" -> Res.string.cart_relay_reason_food
-                        "PERISHABLE" -> Res.string.cart_relay_reason_perishable
-                        "SENSITIVE" -> Res.string.cart_relay_reason_sensitive
-                        else -> Res.string.cart_relay_reason_other
-                    }
-                    CheckoutRestrictedItem(line, appText(reason))
+                    CheckoutRestrictedItem(line, appText(checkoutBlockReason(line.relayRestriction)))
                 }
             }
         }
@@ -535,14 +550,38 @@ private fun CheckoutRelayEligibility(
 private fun CheckoutRestrictedItem(line: CartLine, reason: String? = null) {
     val options = selectedProductOptionLabels(line.product.customizations, line.selections).joinToString()
     val detail = listOfNotNull(options.takeIf(String::isNotBlank), reason).joinToString(" · ")
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = if (line.quantity > 1) "${line.quantity} × ${line.product.name}" else line.product.name,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        if (detail.isNotBlank()) CheckoutDeliveryDetail(detail)
+    val name = if (line.quantity > 1) "${line.quantity} × ${line.product.name}" else line.product.name
+    CheckoutRestrictedItem(name, detail)
+}
+
+@Composable
+private fun CheckoutRestrictedItem(name: String, detail: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
+        Icon(Icons.Outlined.ShoppingBag, null, Modifier.size(17.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            if (detail.isNotBlank()) CheckoutDeliveryDetail(detail)
+        }
     }
+}
+
+private fun checkoutBlockReason(reason: String?): StringResource = when (reason) {
+    "MISSING_ITEM_WEIGHT" -> Res.string.checkout_delivery_missing_item_weight
+    "STORE_CLOSED" -> Res.string.checkout_delivery_store_closed
+    "ITEMS_NOT_SUPPORTED" -> Res.string.checkout_delivery_items_express_only
+    "PAUSED", "NOT_ACCEPTING_ORDERS", "merchant_not_accepting_orders" -> Res.string.catalog_shop_paused
+    "TEMPORARILY_CLOSED" -> Res.string.catalog_shop_temporarily_closed
+    "CLOSED_BY_EXCEPTION" -> Res.string.catalog_shop_special_closure
+    "product_out_of_stock" -> Res.string.catalog_product_sold_out
+    "product_selection_unavailable", "PRODUCT_CONFIGURATION_UNAVAILABLE" -> Res.string.cart_stale_options
+    "product_unavailable" -> Res.string.catalog_product_unavailable
+    "NEGOTIATED_PRICE_UNAVAILABLE" -> Res.string.checkout_delivery_negotiated_price_unavailable
+    "FOOD_OR_GROCERY" -> Res.string.cart_relay_reason_food
+    "PERISHABLE" -> Res.string.cart_relay_reason_perishable
+    "SENSITIVE" -> Res.string.cart_relay_reason_sensitive
+    "RELAY_UNAVAILABLE_FOR_ITEM", "relay_items_not_supported" -> Res.string.cart_relay_reason_other
+    else -> Res.string.checkout_delivery_mode_not_offered
 }
 
 @Composable
@@ -634,8 +673,8 @@ private fun CheckoutDeliveryChoice(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow,
-        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
+        color = if (selected) colors.primaryContainer.copy(alpha = 0.38f) else colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.7f)),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
