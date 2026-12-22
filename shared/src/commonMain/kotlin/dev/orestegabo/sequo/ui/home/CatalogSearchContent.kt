@@ -15,14 +15,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.feature.settings.AppLanguage
+import dev.orestegabo.sequo.feature.settings.appCatalogText
 import dev.orestegabo.sequo.feature.settings.appText
 import sequo.shared.generated.resources.*
 import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequo.model.SequoProductListing
+import dev.orestegabo.sequo.model.SequoProductLibraryItem
 import dev.orestegabo.sequo.ui.catalog.CatalogLoadMore
 import dev.orestegabo.sequo.ui.catalog.CatalogPageSize
+import dev.orestegabo.sequo.ui.catalog.exactPackUnitSummary
 import dev.orestegabo.sequo.ui.catalog.rememberCatalogBatchSize
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -30,6 +34,8 @@ internal fun CatalogSearchContent(
     query: String, catalog: CatalogSnapshot?, loading: Boolean, failed: Boolean,
     onReload: () -> Unit, onAddProduct: (String) -> Unit,
     loadOffersByReference: suspend (String) -> List<SequoProductListing>,
+    loadPublishedPacks: suspend (String) -> List<SequoProductLibraryItem>,
+    onComparePack: (SequoProductLibraryItem) -> Unit,
     onProductSelected: (SequoProductListing) -> Unit,
     onClearQuery: () -> Unit,
     onBrowse: () -> Unit,
@@ -42,6 +48,21 @@ internal fun CatalogSearchContent(
     var referenceMatches by remember(reference) { mutableStateOf<List<SequoProductListing>?>(null) }
     var referenceFailed by remember(reference) { mutableStateOf(false) }
     var referenceRetry by remember(reference) { mutableStateOf(0) }
+    val packQuery = query.trim().takeIf { reference == null && filter == SearchOfferFilter.All && it.length >= 2 }
+    var publishedPacks by remember(packQuery) { mutableStateOf<List<SequoProductLibraryItem>>(emptyList()) }
+    val findPacks by rememberUpdatedState(loadPublishedPacks)
+    LaunchedEffect(packQuery) {
+        if (packQuery == null) return@LaunchedEffect
+        delay(300)
+        publishedPacks = try {
+            findPacks(packQuery)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Seller search is still usable if the supplementary Product Library call fails.
+            emptyList()
+        }
+    }
     LaunchedEffect(reference, referenceRetry) {
         if (reference == null) return@LaunchedEffect
         try {
@@ -60,6 +81,9 @@ internal fun CatalogSearchContent(
     val effectiveSort = if (sort == SearchResultSort.Nearest && !hasDistances) SearchResultSort.Relevance else sort
     val matches = remember(rawMatches, query, filter, effectiveSort) { rawMatches.refineSearchResults(query, filter, effectiveSort) }
     var batchSize by rememberCatalogBatchSize(query, filter, effectiveSort)
+    if (publishedPacks.isNotEmpty()) {
+        PublishedPackSearchResults(publishedPacks, onComparePack)
+    }
     if (!searching && !searchFailed && rawMatches.isNotEmpty()) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             SearchOfferFilter.entries.forEachIndexed { index, option ->
@@ -105,6 +129,7 @@ internal fun CatalogSearchContent(
                 }
             }) { Text(appText(Res.string.cart_refresh)) }
         }
+        matches.isEmpty() && publishedPacks.isNotEmpty() -> Unit
         reference == null && catalog?.products?.isEmpty() == true -> SequoEmptyState(
             visual = EmptyStateVisual.Catalog,
             title = appText(Res.string.empty_catalog_title), detail = appText(Res.string.empty_catalog_detail),
@@ -165,6 +190,27 @@ internal fun CatalogSearchContent(
                 total = matches.size,
                 onLoadMore = { batchSize += CatalogPageSize },
             )
+        }
+    }
+}
+
+@Composable
+private fun PublishedPackSearchResults(items: List<SequoProductLibraryItem>, onComparePack: (SequoProductLibraryItem) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(appText(Res.string.catalog_search_published_packs), style = MaterialTheme.typography.titleMedium)
+        items.forEach { pack ->
+            val name = appCatalogText(pack.name, pack.nameFr)
+            val brand = pack.brand?.takeUnless { name.contains(it, ignoreCase = true) }
+            val variant = pack.variant?.takeUnless { name.contains(it, ignoreCase = true) }
+            OutlinedButton(onClick = { onComparePack(pack) }, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(listOfNotNull(brand, name, variant).joinToString(" "), style = MaterialTheme.typography.titleSmall)
+                    exactPackUnitSummary(pack)?.let { summary ->
+                        Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(appText(Res.string.exact_pack_compare_shops), style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
     }
 }

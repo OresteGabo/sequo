@@ -4,6 +4,7 @@ import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.model.ProductOption
 import dev.orestegabo.sequo.model.ProductOptionGroup
 import dev.orestegabo.sequo.model.SequoProduct
+import dev.orestegabo.sequo.model.SequoProductLibraryItem
 import kotlin.time.Instant
 
 internal fun SequoProduct.catalogPhotoSources(): List<String> =
@@ -90,6 +91,7 @@ internal fun catalogPhotoRequestUrl(productId: String, source: String?, cameraVe
     if (source == null) return null
     val original = source.removeSuffix("?variant=thumbnail")
     return when {
+        source == original && libraryPhotoId(productId, source) != null -> NetworkConfig.BaseUrl.trimEnd('/') + source
         isManagedProductPhoto(productId, original) -> {
             val url = NetworkConfig.BaseUrl.trimEnd('/') + source
             if (cameraVersion == null) url else {
@@ -103,6 +105,16 @@ internal fun catalogPhotoRequestUrl(productId: String, source: String?, cameraVe
 }
 
 private val galleryImageRoute = Regex("/gallery/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/image")
+private val catalogUuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+private val libraryImageRoute = Regex("/api/catalog/packaged-items/($catalogUuid)/images/($catalogUuid)")
+
+private fun libraryPhotoId(itemId: String, source: String): String? = libraryImageRoute.matchEntire(source)
+    ?.takeIf { it.groupValues[1] == itemId }?.groupValues?.get(2)
+
+internal fun SequoProductLibraryItem.offerGallerySources(productId: String): List<String> =
+    (listOfNotNull(imageUrl) + imageUrls).mapNotNull { source ->
+        libraryPhotoId(id, source)?.let { imageId -> "/api/catalog/products/$productId/gallery/$imageId/image" }
+    }.distinct()
 
 private fun isManagedProductPhoto(productId: String, source: String): Boolean {
     val prefix = "/api/catalog/products/$productId"

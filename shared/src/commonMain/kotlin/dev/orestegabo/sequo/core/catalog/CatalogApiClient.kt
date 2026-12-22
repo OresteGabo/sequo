@@ -8,6 +8,7 @@ import dev.orestegabo.sequo.model.ProductOptionGroup
 import dev.orestegabo.sequo.model.ProductVariantMatrix
 import dev.orestegabo.sequo.model.SequoProduct
 import dev.orestegabo.sequo.model.SequoProductListing
+import dev.orestegabo.sequo.model.SequoProductLibraryItem
 import dev.orestegabo.sequo.model.SequoPromo
 import dev.orestegabo.sequo.model.SequoShop
 import dev.orestegabo.sequo.model.SequoShopType
@@ -85,8 +86,96 @@ internal class CatalogApiClient(
         return listOf(SequoProductListing(storefront, product))
     }
 
+    suspend fun findPublishedPacks(query: String): List<SequoProductLibraryItem> =
+        httpClient.get("/api/catalog/packaged-items") {
+            url {
+                parameters.append("q", query.trim().take(160))
+                parameters.append("limit", "6")
+            }
+        }.body<PublishedPackMatchesResponse>().items
+
+    suspend fun exactPackOffers(itemId: String, page: Int): ExactPackOffersPage {
+        val response = httpClient.get("/api/catalog/packaged-items/${itemId.encodeURLPathPart()}/offers") {
+            url {
+                parameters.append("page", page.toString())
+                parameters.append("limit", "20")
+            }
+            header(HttpHeaders.CacheControl, "no-cache")
+        }.body<ExactPackOffersResponse>()
+        check(response.item.id == itemId && response.page == page)
+        return ExactPackOffersPage(
+            item = response.item,
+            items = response.offers.map { it.toListing(response.item) },
+            page = response.page,
+            hasMore = response.hasMore,
+        )
+    }
+
     suspend fun weeklyRanking(): WeeklyMarketRanking =
         httpClient.get("/api/catalog/weekly-ranking").body()
+}
+
+internal data class ExactPackOffersPage(
+    val item: SequoProductLibraryItem,
+    val items: List<SequoProductListing>,
+    val page: Int,
+    val hasMore: Boolean,
+)
+
+@Serializable
+private data class PublishedPackMatchesResponse(val items: List<SequoProductLibraryItem>)
+
+@Serializable
+private data class ExactPackOffersResponse(
+    val item: SequoProductLibraryItem,
+    val offers: List<ExactPackOfferResponse>,
+    val page: Int,
+    val hasMore: Boolean,
+)
+
+@Serializable
+private data class ExactPackOfferResponse(
+    val productId: String,
+    val productPublicReference: String? = null,
+    val merchantId: String,
+    val merchantName: String,
+    val merchantPublicReference: String? = null,
+    val area: String? = null,
+    val priceCfa: Int? = null,
+    val outOfStock: Boolean,
+    val canAcceptOrders: Boolean,
+    val orderingMode: String? = null,
+) {
+    fun toListing(item: SequoProductLibraryItem): SequoProductListing {
+        val sources = item.offerGallerySources(productId)
+        val product = CatalogProductResponse(
+            id = productId,
+            merchantId = merchantId,
+            name = item.name,
+            category = item.category,
+            subcategory = item.subcategory,
+            detail = item.description,
+            priceCfa = priceCfa,
+            imageUrl = sources.firstOrNull(),
+            imageUrls = sources.drop(1),
+            outOfStock = outOfStock,
+            publicReference = productPublicReference,
+            canAcceptOrders = canAcceptOrders,
+            orderingMode = orderingMode,
+            productLibraryItemId = item.id,
+            productLibraryItem = item,
+        )
+        val shop = MerchantStorefrontResponse(
+            id = merchantId,
+            name = merchantName,
+            area = area,
+            status = "ACTIVE",
+            publicReference = merchantPublicReference,
+            canAcceptOrders = canAcceptOrders,
+            scheduledDeliveryOnly = orderingMode == "SCHEDULED_ONLY",
+        ).toShop()
+        return SequoProductListing(shop, product.toProduct())
+    }
 }
 
 internal data class CatalogSnapshot(
@@ -210,6 +299,8 @@ private data class CatalogProductResponse(
     val packQuantity: Int? = null,
     val thumbnailUrl: String? = null,
     val variantMatrix: ProductVariantMatrix? = null,
+    val productLibraryItemId: String? = null,
+    val productLibraryItem: SequoProductLibraryItem? = null,
 )
 
 @Serializable
@@ -346,6 +437,8 @@ private fun CatalogProductResponse.toProduct(taxonomy: Map<String, SequoShopType
         packQuantity = packQuantity,
         thumbnailUrl = thumbnailUrl,
         variantMatrix = variantMatrix,
+        productLibraryItemId = productLibraryItemId,
+        productLibraryItem = productLibraryItem?.takeIf { it.id == productLibraryItemId },
     )
 }
 
