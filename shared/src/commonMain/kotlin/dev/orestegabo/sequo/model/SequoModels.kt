@@ -86,6 +86,8 @@ internal data class SequoProduct(
     val packQuantity: Int? = null,
     val thumbnailUrl: String? = null,
     val variantMatrix: ProductVariantMatrix? = null,
+    val productLibraryItemId: String? = null,
+    val productLibraryItem: SequoProductLibraryItem? = null,
 ) {
     val needsDetailsBeforeAdding: Boolean
         get() = customizations.isNotEmpty() || preparationNotesAllowed

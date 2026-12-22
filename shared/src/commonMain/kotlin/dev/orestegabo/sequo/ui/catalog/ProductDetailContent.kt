@@ -72,6 +72,7 @@ internal fun ProductDetailContent(
     onSignInRequested: () -> Unit,
     onAddNegotiated: suspend (String, List<ProductOptionSelection>, String, String?) -> Int?,
     modifier: Modifier = Modifier,
+    onCompareShops: ((SequoProductLibraryItem) -> Unit)? = null,
 ) {
     val productId = listing?.product?.id ?: requireNotNull(previousCartLine).product.id
     var availability by remember(productId) { mutableStateOf(ProductDetailAvailability.Checking) }
@@ -130,6 +131,10 @@ internal fun ProductDetailContent(
         refresh++
     }
     val product = latestProduct ?: listing?.product
+    val comparablePack = product?.productLibraryItem?.takeIf { it.status == "PUBLISHED" }
+    val compareShops = if (comparablePack != null && onCompareShops != null) {
+        { onCompareShops(comparablePack) }
+    } else null
     if (product == null || availability == ProductDetailAvailability.Unavailable) {
         SequoCard(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -137,6 +142,7 @@ internal fun ProductDetailContent(
                     Text(previousCartLine?.product?.name.orEmpty(), style = MaterialTheme.typography.headlineSmall)
                 }
                 ProductAvailabilityNotice(availability, ::checkAvailability, onCloseProduct)
+                if (compareShops != null) CompareShopsButton(compareShops)
             }
         }
         return
@@ -192,10 +198,16 @@ internal fun ProductDetailContent(
         notificationThread = notificationThread?.takeIf { it.productId == productId },
         onSignInRequested = onSignInRequested,
         onAddNegotiated = onAddNegotiated,
+        onCompareShops = compareShops,
         modifier = modifier,
         header = detailHeader,
         moreFromShop = moreFromShop,
     )
+}
+
+@Composable
+private fun CompareShopsButton(onCompare: () -> Unit) {
+    SequoSecondaryButton(appText(Res.string.exact_pack_compare_shops), onCompare, Modifier.fillMaxWidth())
 }
 
 private enum class ProductDetailAvailability {
@@ -278,6 +290,7 @@ private fun ProductDetailPanels(
     notificationThread: BargainingThread?,
     onSignInRequested: () -> Unit,
     onAddNegotiated: suspend (String, List<ProductOptionSelection>, String, String?) -> Int?,
+    onCompareShops: (() -> Unit)?,
     modifier: Modifier,
     header: @Composable () -> Unit,
     moreFromShop: @Composable () -> Unit,
@@ -350,6 +363,7 @@ private fun ProductDetailPanels(
                 if (availability != ProductDetailAvailability.Available) {
                     ProductAvailabilityNotice(availability, onCheckAvailability, onCloseProduct)
                 }
+                if (onCompareShops != null) CompareShopsButton(onCompareShops)
             }
         }
         if (productConfirmed && (product.isNegotiable || bargainingRepository != null)) {
@@ -616,6 +630,7 @@ private fun ProductSuggestionsSection(
     onAddProduct: (String) -> Unit,
     onProductSelected: (SequoProductListing) -> Unit,
 ) {
+    val managedPack = current.product.exactLibraryPackId() != null
     var selectedTab by remember(current) { mutableStateOf(ProductSuggestionTab.SameShop) }
     val sameShopOptions = remember(current, allShops) { sameShopProductListings(current, allShops) }
     val otherShopOptions = remember(current, suggestions) {
@@ -648,7 +663,12 @@ private fun ProductSuggestionsSection(
                         onClick = { selectedTab = tab },
                         text = {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(appText(if (tab == ProductSuggestionTab.SameShop) Res.string.polish_same_shop else Res.string.polish_other_shops), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val label = when {
+                                    tab == ProductSuggestionTab.SameShop -> Res.string.polish_same_shop
+                                    managedPack -> Res.string.exact_pack_alternatives_tab
+                                    else -> Res.string.polish_other_shops
+                                }
+                                Text(appText(label), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     "$count ${appText(Res.string.polish_items)}",
                                     style = MaterialTheme.typography.labelSmall,
@@ -671,15 +691,20 @@ private fun ProductSuggestionsSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
+            if (managedPack) {
+                Text(appText(Res.string.exact_pack_alternatives_note), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             visibleSuggestions.forEach { suggestion ->
                 CompactProductCard(
                     shop = suggestion.shop,
                     product = suggestion.product,
-                    comparisonPriceCfa = current.product.priceCfa,
+                    comparisonPriceCfa = current.product.priceCfa.takeUnless { managedPack },
                     relationLabel = null,
                     onAddProduct = onAddProduct,
                     onProductClick = { onProductSelected(suggestion) },
                     onNegotiateClick = { onProductSelected(suggestion) },
+                    detailLabel = if (managedPack) suggestion.product.productLibraryItem?.let { exactPackUnitSummary(it) } else null,
                 )
             }
         }
@@ -715,15 +740,22 @@ private fun DetailChip(icon: ImageVector, label: String) {
     }
 }
 
+private fun SequoProduct.exactLibraryPackId(): String? = productLibraryItemId ?: productLibraryItem?.id
+
 private fun similarProductListings(current: SequoProductListing, allShops: List<SequoShop>): List<SequoProductListing> {
     val currentRelationKey = productRelationKey(current.product)
     val currentSubcategory = normalizedProductSubcategory(current.product)
+    val exactPack = current.product.exactLibraryPackId()
+    val family = if (exactPack != null) current.product.productLibraryItem?.familyId ?: current.product.productReference?.id else null
+    fun sameFamily(product: SequoProduct): Boolean = family != null &&
+        family == (product.productLibraryItem?.familyId ?: product.productReference?.id)
     return allShops
         .flatMap { shop -> shop.products.map { product -> SequoProductListing(shop, product) } }
         .filterNot { it.shop.name == current.shop.name && it.product.name == current.product.name }
+        .filterNot { exactPack != null && (it.product.exactLibraryPackId() == exactPack || it.shop.name == current.shop.name) }
         .filter { listing ->
             val product = listing.product
-            productRelationKey(product) == currentRelationKey ||
+            sameFamily(product) || productRelationKey(product) == currentRelationKey ||
                 normalizedProductSubcategory(product) == currentSubcategory ||
                 product.label == current.product.label ||
                 listing.shop.kind != null && listing.shop.kind == current.shop.kind
@@ -731,6 +763,7 @@ private fun similarProductListings(current: SequoProductListing, allShops: List<
         .sortedWith(
             compareByDescending<SequoProductListing> { listing ->
                 when {
+                    sameFamily(listing.product) -> 5
                     productRelationKey(listing.product) == currentRelationKey -> 4
                     normalizedProductSubcategory(listing.product) == currentSubcategory -> 3
                     listing.product.label == current.product.label -> 2
@@ -750,8 +783,12 @@ private fun sameShopProductListings(current: SequoProductListing, allShops: List
     val currentRelationKey = productRelationKey(current.product)
     val currentSubcategory = normalizedProductSubcategory(current.product)
     val currentShop = allShops.firstOrNull { it.name == current.shop.name } ?: current.shop
+    val exactPack = current.product.exactLibraryPackId()
     return currentShop.products
-        .filterNot { it.name == current.product.name }
+        .filterNot { product ->
+            if (exactPack != null) product.exactLibraryPackId() == exactPack || product.id == current.product.id
+            else product.name == current.product.name
+        }
         .sortedWith(
             compareByDescending<SequoProduct> { product ->
                 when {

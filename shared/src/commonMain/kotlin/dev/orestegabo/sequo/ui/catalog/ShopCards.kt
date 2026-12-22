@@ -307,8 +307,10 @@ internal fun CompactProductCard(
     onAddProduct: (String) -> Unit,
     onNegotiateClick: () -> Unit = {},
     onProductClick: () -> Unit = {},
+    detailLabel: String? = null,
 ) {
     val comparisonContext = listOfNotNull(
+        detailLabel,
         relationLabel?.let { "Similar $it" },
         priceComparisonLabel(product.priceCfa, comparisonPriceCfa),
     ).joinToString(" / ")

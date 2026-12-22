@@ -127,6 +127,7 @@ internal fun SequoShell(
     var marketPage by remember { mutableStateOf<MarketPage>(MarketPage.Discovery) }
     var marketRanking by remember { mutableStateOf<WeeklyMarketRanking?>(null) }
     var selectedProductListing by remember { mutableStateOf<SequoProductListing?>(null) }
+    var comparisonPack by remember { mutableStateOf<SequoProductLibraryItem?>(null) }
     var notificationThread by remember(cartOwner) { mutableStateOf<BargainingThread?>(null) }
     var cartLineToRechoose by remember(cartOwner) { mutableStateOf<CartLine?>(null) }
     var homeCatalogState by remember { mutableStateOf<CatalogUiState>(CatalogUiState.Loading) }
@@ -163,8 +164,17 @@ internal fun SequoShell(
 
     fun closeProductDetails() {
         selectedProductListing = null
+        comparisonPack = null
         notificationThread = null
         cartLineToRechoose = null
+    }
+
+    fun openProductDetails(listing: SequoProductListing) {
+        comparisonPack = null
+        notificationThread = null
+        cartLineToRechoose = null
+        selectedProductListing = listing
+        searchVisible = false
     }
 
     suspend fun changeCart(lineId: String? = null, change: suspend (String) -> CartSnapshot): CartSnapshot {
@@ -590,12 +600,8 @@ internal fun SequoShell(
                     catalogContext = catalogContext,
                     homeSnapshot = homeSnapshot,
                     previousCartLine = cartLineToRechoose,
-                    onProductSelected = { listing ->
-                        notificationThread = null
-                        cartLineToRechoose = null
-                        selectedProductListing = listing
-                        searchVisible = false
-                    },
+                    onProductSelected = ::openProductDetails,
+                    onComparePack = { comparisonPack = it },
                     onCloseProduct = ::closeProductDetails,
                     cartContent = { cartModifier ->
                         key(cartOwner) {
@@ -832,6 +838,15 @@ internal fun SequoShell(
             }
         }
     }
+    comparisonPack?.let { pack ->
+        ExactPackComparisonSheet(
+            item = pack,
+            loadOffers = { page -> catalogClient.exactPackOffers(pack.id, page) },
+            onDismiss = { comparisonPack = null },
+            onOpenOffer = ::openProductDetails,
+            onAddOffer = { listing -> addConfiguredProduct(listing.product.id, emptyList(), null, 1) },
+        )
+    }
 }
 
 @Composable
@@ -845,6 +860,7 @@ internal fun SequoContentStage(
     homeSnapshot: CatalogSnapshot?,
     previousCartLine: CartLine?,
     onProductSelected: (SequoProductListing) -> Unit,
+    onComparePack: (SequoProductLibraryItem) -> Unit,
     onCloseProduct: () -> Unit,
     cartContent: @Composable (Modifier) -> Unit,
     ordersContent: @Composable (Modifier) -> Unit,
@@ -925,6 +941,8 @@ internal fun SequoContentStage(
                 onReload = onReloadCatalog,
                 onAddProduct = onAddProduct,
                 loadOffersByReference = catalogClient::offersByPublicReference,
+                loadPublishedPacks = catalogClient::findPublishedPacks,
+                onComparePack = onComparePack,
                 onProductSelected = onProductSelected,
                 onClearQuery = { searchQuery = "" },
                 onBrowse = { onCloseSearch(); onDestinationSelected(SequoSection.Markets) },
@@ -947,6 +965,7 @@ internal fun SequoContentStage(
             bargainingRepository = bargainingRepository,
             onSignInRequested = onSignInRequested,
             onAddNegotiated = onAddNegotiated,
+            onCompareShops = onComparePack,
             modifier = modifier,
         )
     } else if (needsCatalog && catalogState is CatalogUiState.Loading) {
