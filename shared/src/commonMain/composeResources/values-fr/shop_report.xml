@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shop_report_action">Signaler cette boutique</string>
+    <string name="shop_report_choose_reason">Pourquoi signalez-vous cette boutique ?</string>
+    <string name="shop_report_reason_listing">Annonce trompeuse</string>
+    <string name="shop_report_reason_order">Problème de commande</string>
+    <string name="shop_report_reason_safety">Produit dangereux</string>
+    <string name="shop_report_reason_behavior">Comportement inapproprié</string>
+    <string name="shop_report_reason_other">Autre motif</string>
+    <string name="shop_report_details_required">Précisions (obligatoires)</string>
+    <string name="shop_report_details_optional">Précisions (facultatives)</string>
+    <string name="shop_report_submit">Envoyer le signalement</string>
+    <string name="shop_report_sending">Envoi en cours…</string>
+    <string name="shop_report_received">Signalement reçu</string>
+    <string name="shop_report_received_detail">Sequo examinera votre signalement.</string>
+    <string name="shop_report_session">Reconnectez-vous pour envoyer ce signalement.</string>
+    <string name="shop_report_sign_in">Se reconnecter</string>
+    <string name="shop_report_forbidden">Ce compte ne peut pas signaler cette boutique.</string>
+    <string name="shop_report_unavailable">Cette boutique ne peut pas être signalée pour le moment.</string>
+    <string name="shop_report_limit">Trop de signalements. Réessayez plus tard.</string>
+    <string name="shop_report_failed">Votre signalement n’a pas pu être envoyé. Réessayez.</string>
+</resources>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shop_report_action">Report this shop</string>
+    <string name="shop_report_choose_reason">Why are you reporting this shop?</string>
+    <string name="shop_report_reason_listing">Misleading listing</string>
+    <string name="shop_report_reason_order">Problem with an order</string>
+    <string name="shop_report_reason_safety">Unsafe product</string>
+    <string name="shop_report_reason_behavior">Inappropriate behavior</string>
+    <string name="shop_report_reason_other">Something else</string>
+    <string name="shop_report_details_required">Details (required)</string>
+    <string name="shop_report_details_optional">Details (optional)</string>
+    <string name="shop_report_submit">Send report</string>
+    <string name="shop_report_sending">Sending…</string>
+    <string name="shop_report_received">Report received</string>
+    <string name="shop_report_received_detail">Sequo will review your report.</string>
+    <string name="shop_report_session">Sign in again to send this report.</string>
+    <string name="shop_report_sign_in">Sign in again</string>
+    <string name="shop_report_forbidden">This account cannot report this shop.</string>
+    <string name="shop_report_unavailable">This shop cannot receive a report right now.</string>
+    <string name="shop_report_limit">Too many reports. Try again later.</string>
+    <string name="shop_report_failed">We couldn’t send your report. Try again.</string>
+</resources>

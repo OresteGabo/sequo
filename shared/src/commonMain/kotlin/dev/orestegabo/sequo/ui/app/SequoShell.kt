@@ -1003,6 +1003,9 @@ internal fun SequoContentStage(
                 onAddProduct = onAddProduct,
                 onProductSelected = onProductSelected,
                 onReload = onReloadCatalog,
+                reportAccountId = currentUser?.id?.takeUnless { isGuest }?.takeIf(String::isNotBlank),
+                reportAccessToken = accountAccessToken,
+                onSignInToReport = onSignInRequested,
                 modifier = modifier,
             )
         }

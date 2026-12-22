@@ -22,13 +22,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -55,6 +62,7 @@ import dev.orestegabo.sequo.ui.components.SequoErrorPanel
 import dev.orestegabo.sequo.ui.home.FlashProductCard
 import sequo.shared.generated.resources.Res
 import sequo.shared.generated.resources.cart_refresh
+import sequo.shared.generated.resources.shop_report_action
 import sequo.shared.generated.resources.catalog_shop_unavailable
 import sequo.shared.generated.resources.catalog_shop_unavailable_detail
 
@@ -138,6 +146,9 @@ internal fun MarketShopCatalog(
     onAddProduct: (String) -> Unit,
     onProductSelected: (SequoProductListing) -> Unit,
     onReload: () -> Unit,
+    reportAccountId: String?,
+    reportAccessToken: suspend () -> String?,
+    onSignInToReport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shopId = cachedShop.id
@@ -179,6 +190,8 @@ internal fun MarketShopCatalog(
     } else {
         if (count == 1) "$count product" else "$count products"
     }
+    val reportMerchantId = confirmedShop.id?.takeIf { it == shopId && it.isNotBlank() }
+    var reportOpen by rememberSaveable(reportMerchantId, reportAccountId) { mutableStateOf(false) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(154.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
         modifier = modifier.fillMaxSize(),
@@ -187,10 +200,21 @@ internal fun MarketShopCatalog(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            ShopSummaryRow(
-                shop = confirmedShop.copy(openStatus = marketShopOrdersLabel(confirmedShop)),
-                showPublicDetails = true,
-            )
+            Column {
+                ShopSummaryRow(
+                    shop = confirmedShop.copy(openStatus = marketShopOrdersLabel(confirmedShop)),
+                    showPublicDetails = true,
+                )
+                if (reportMerchantId != null) {
+                    TextButton(onClick = {
+                        if (reportAccountId == null) onSignInToReport() else reportOpen = true
+                    }, modifier = Modifier.heightIn(min = SequoDesign.ControlHeight)) {
+                        Icon(Icons.Outlined.Flag, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(appText(Res.string.shop_report_action))
+                    }
+                }
+            }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -220,6 +244,15 @@ internal fun MarketShopCatalog(
                 },
             )
         }
+    }
+    if (reportOpen && reportMerchantId != null && reportAccountId != null) key(reportMerchantId, reportAccountId) {
+        ShopReportSheet(
+            merchantId = reportMerchantId,
+            shopName = confirmedShop.name,
+            accessToken = reportAccessToken,
+            onSignInRequested = onSignInToReport,
+            onClose = { reportOpen = false },
+        )
     }
 }
 
