@@ -397,6 +397,7 @@ internal data class CartProduct(
     val imageUrls: List<String> = emptyList(),
     val thumbnailUrl: String? = null,
     val category: String? = null,
+    val estimatedRestockDate: String? = null,
 )
 
 @Serializable

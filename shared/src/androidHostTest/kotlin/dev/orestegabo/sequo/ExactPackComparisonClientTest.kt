@@ -35,7 +35,7 @@ class ExactPackComparisonClientTest {
     private val first = """{"productId":"offer-a","merchantId":"shop-a","merchantName":"A","area":"Bè",
       "priceCfa":300,"outOfStock":false,"canAcceptOrders":true,"orderingMode":"SCHEDULED_ONLY"}"""
     private val second = """{"productId":"offer-b","merchantId":"shop-b","merchantName":"B","priceCfa":350,
-      "outOfStock":true,"canAcceptOrders":false}"""
+      "outOfStock":true,"estimatedRestockDate":"2027-01-23","canAcceptOrders":false}"""
 
     @Test
     fun pagesAndRefreshKeepServerPricesBoundToTheirOwnSellerOffer() = runBlocking {
@@ -71,6 +71,7 @@ class ExactPackComparisonClientTest {
             assertEquals(350, b.product.priceCfa)
             assertTrue(b.product.outOfStock)
             assertFalse(b.product.availableForPurchase)
+            assertEquals("2027-01-23", b.product.estimatedRestockDate)
             assertFalse(secondPage.hasMore)
 
             firstOffer = firstOffer.replace("300", "275")

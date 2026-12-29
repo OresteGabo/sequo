@@ -72,7 +72,7 @@ class ProductSellingOptionsTest {
         ), type = "COLOR")
         val product = SequoProduct("shirt", name = "T-shirt essentiel", detail = "", priceCfa = 4500,
             label = "", optionHint = "", customizations = listOf(size, fabric, trim))
-        assertEquals(listOf(fabric), product.imageColorGroups())
+        assertEquals(listOf(fabric), product.featuredColorGroups())
         assertNull(product.colorPhotoSource(black))
 
         val initial = mapOf(size.id to setOf("40"), trim.id to setOf("sand"))
@@ -84,6 +84,24 @@ class ProductSellingOptionsTest {
         assertEquals(indigoSelected, fabric.selectColor(indigo.id, indigoSelected))
         assertEquals(indigoSelected, fabric.selectColor(black.id, indigoSelected))
         assertEquals(indigoSelected, fabric.selectColor("sand", indigoSelected))
+    }
+
+    @Test fun productsCanFeatureColorChoicesWithoutVariantPhotos() {
+        val colors = ProductOptionGroup(
+            "color", "Color", 1, 1, listOf(
+                ProductOption("cream", "Cream", 0, true),
+                ProductOption("blue", "Blue", 0, true),
+            ), type = "COLOR",
+        )
+        val product = SequoProduct(
+            "scarf", name = "Scarf", detail = "", priceCfa = 3500,
+            label = "", optionHint = "", customizations = listOf(size, colors),
+        )
+        assertEquals(listOf(colors), product.featuredColorGroups())
+        val selected = colors.selectColor("blue", mapOf(size.id to setOf("40")))
+        assertEquals("Blue", product.selectedColor(selected)?.name)
+        assertNull(product.selectedColor(selected)?.imageSource)
+        assertTrue(productSelectionsComplete(product.customizations, selected))
     }
 
     @Test fun cartThumbnailUsesTheSavedColorPhotoAndRetainsTheCoverForOlderOrUnavailableOptions() {

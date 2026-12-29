@@ -77,6 +77,7 @@ import dev.orestegabo.sequo.logic.formatCfa
 import dev.orestegabo.sequo.model.SequoProduct
 import dev.orestegabo.sequo.model.SequoProductListing
 import dev.orestegabo.sequo.ui.catalog.ProductPhotoPreview
+import dev.orestegabo.sequo.ui.catalog.ProductRestockDate
 import dev.orestegabo.sequo.ui.catalog.rememberCatalogPhoto
 import kotlinx.coroutines.launch
 import sequo.shared.generated.resources.*
@@ -281,6 +282,7 @@ internal fun CartLineCard(
                         else -> Res.string.cart_item_unavailable
                     }
                     Text(appText(message), style = typography.bodySmall, color = colors.error)
+                    if (line.unavailabilityCode == "OUT_OF_STOCK") ProductRestockDate(line.product.estimatedRestockDate)
                     val unavailableChoices = line.product.customizations.flatMap { group ->
                         group.options.filter { it.id in line.unavailableOptionIds }.map { it.name }
                     }

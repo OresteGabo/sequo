@@ -369,6 +369,7 @@ private fun ExactPackOfferCard(
                     }
                 }
             }
+            if (product.outOfStock) ProductRestockDate(product.estimatedRestockDate)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically) {
                 if (orderable) {

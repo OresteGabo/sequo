@@ -38,7 +38,7 @@ internal fun ProductOptionsPanel(
     onQuantityChange: ((Int) -> Unit)? = null,
     selected: Map<String, Set<String>>,
     onSelectOptions: (Map<String, Set<String>>) -> Unit,
-    imageColorGroupIds: Set<String>,
+    featuredColorGroupIds: Set<String>,
     busy: Boolean,
     onBusyChange: (Boolean) -> Unit,
     initialPreparationNote: String? = null,
@@ -86,7 +86,7 @@ internal fun ProductOptionsPanel(
     val scope = rememberCoroutineScope()
     val details: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            product.customizations.filterNot { it.id in imageColorGroupIds }.forEach { group ->
+            product.customizations.filterNot { it.id in featuredColorGroupIds }.forEach { group ->
                 val choices = selected[group.id].orEmpty()
                 val max = group.availableChoiceLimit()
                 val singleChoice = group.maxChoices == 1

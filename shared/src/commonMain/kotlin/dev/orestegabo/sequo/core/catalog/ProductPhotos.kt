@@ -49,9 +49,10 @@ internal fun CartLine.thumbnailPhotoSource(catalogProduct: SequoProduct?): Strin
 private fun matchingProductThumbnail(productId: String, source: String?, thumbnailUrl: String?): String? =
     thumbnailUrl?.takeIf { source != null && isManagedProductPhoto(productId, source) && it == "$source?variant=thumbnail" }
 
-internal fun SequoProduct.imageColorGroups(): List<ProductOptionGroup> =
+internal fun SequoProduct.featuredColorGroups(): List<ProductOptionGroup> =
     customizations.filter { group ->
-        group.type == "COLOR" && group.maxChoices == 1 && group.options.any { colorPhotoSource(it) != null }
+        group.type == "COLOR" && group.maxChoices == 1 &&
+            (group.options.size > 1 || group.options.any { colorPhotoSource(it) != null })
     }
 
 internal fun SequoProduct.colorPhotoSource(option: ProductOption): String? = colorPhotoSource(id, option)

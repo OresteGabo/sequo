@@ -295,6 +295,7 @@ class CatalogApiClientTest {
             assertNull(emptyGallery.imageUrl)
             assertTrue(emptyGallery.catalogPhotoSources().isEmpty())
             assertFalse(emptyGallery.isCameraVerified)
+            assertTrue(emptyGallery.isStandardProduct)
         }
     }
 
@@ -302,7 +303,7 @@ class CatalogApiClientTest {
         val cover = orderedPhotos.firstOrNull()?.let { "\"$it\"" } ?: "null"
         val photos = orderedPhotos.joinToString(",") { "\"$it\"" }
         return product.dropLast(1) + """,
-            "imageUrl":$cover,"imageUrls":[$photos],"cameraVerified":false,
+            "kind":"GenericSealedItem","imageUrl":$cover,"imageUrls":[$photos],"cameraVerified":false,
             "productReference":{"id":"reference-bottle","name":"Gourde publiée","category":"general"}}"""
     }
 
@@ -313,7 +314,9 @@ class CatalogApiClientTest {
             assertEquals(listOf(cover), client.home().products.single().product.catalogPhotoSources())
         }
         withCatalog(response()) { client ->
-            assertTrue(client.home().products.single().product.catalogPhotoSources().isEmpty())
+            val oldProduct = client.home().products.single().product
+            assertTrue(oldProduct.catalogPhotoSources().isEmpty())
+            assertFalse(oldProduct.isStandardProduct)
         }
     }
 

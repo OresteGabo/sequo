@@ -1,9 +1,12 @@
 package dev.orestegabo.sequo.ui.catalog
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
@@ -20,6 +23,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -30,8 +34,9 @@ import dev.orestegabo.sequo.core.bargaining.*
 import dev.orestegabo.sequo.core.catalog.CartLine
 import dev.orestegabo.sequo.core.catalog.ProductPurchaseProblem
 import dev.orestegabo.sequo.core.catalog.productPurchaseProblem
-import dev.orestegabo.sequo.core.catalog.imageColorGroups
+import dev.orestegabo.sequo.core.catalog.featuredColorGroups
 import dev.orestegabo.sequo.data.*
+import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.domain.*
 import dev.orestegabo.sequo.feature.settings.appCatalogText
 import dev.orestegabo.sequo.feature.settings.appText
@@ -154,12 +159,12 @@ internal fun ProductDetailContent(
     var selectedOptions by remember(product.id, product.customizations, product.variantMatrix, product.imageUrl, initialSelections) {
         mutableStateOf(product.initialProductSelections(initialSelections))
     }
-    val imageColorGroups = remember(product.id, product.customizations) { product.imageColorGroups() }
+    val featuredColorGroups = remember(product.id, product.customizations) { product.featuredColorGroups() }
     var addingConfiguredProduct by remember(product.id) { mutableStateOf(false) }
     val detailHeader: @Composable () -> Unit = {
         ProductDetailHero(
             product = product,
-            imageColorGroups = imageColorGroups,
+            featuredColorGroups = featuredColorGroups,
             selected = selectedOptions,
             colorSelectionEnabled = availability == ProductDetailAvailability.Available && !addingConfiguredProduct,
             onSelectColor = { selectedOptions = product.compatibleVariantSelections(it) },
@@ -168,12 +173,10 @@ internal fun ProductDetailContent(
     val moreFromShop: @Composable () -> Unit = {
         if (shop != null) {
             val liveListing = SequoProductListing(shop, product)
-            val suggestions = remember(liveListing, allShops) { similarProductListings(liveListing, allShops) }
             ProductSellerCard(shop = shop)
             ProductSuggestionsSection(
                 current = liveListing,
                 allShops = allShops,
-                suggestions = suggestions,
                 onAddProduct = onAddProduct,
                 onProductSelected = onProductSelected,
             )
@@ -186,7 +189,7 @@ internal fun ProductDetailContent(
         previousCartLine = previousCartLine,
         selectedOptions = selectedOptions,
         onSelectOptions = { selectedOptions = product.compatibleVariantSelections(it) },
-        imageColorGroupIds = imageColorGroups.map { it.id }.toSet(),
+        featuredColorGroupIds = featuredColorGroups.map { it.id }.toSet(),
         addingConfiguredProduct = addingConfiguredProduct,
         onAddingConfiguredProductChange = { addingConfiguredProduct = it },
         onCheckAvailability = ::checkAvailability,
@@ -241,6 +244,7 @@ private fun ProductAvailabilityNotice(
     availability: ProductDetailAvailability,
     onCheckAvailability: () -> Unit,
     onCloseProduct: () -> Unit,
+    estimatedRestockDate: String? = null,
 ) {
     val message = when (availability) {
         ProductDetailAvailability.Checking -> Res.string.catalog_product_checking
@@ -262,6 +266,7 @@ private fun ProductAvailabilityNotice(
         color = if (availability == ProductDetailAvailability.Checking) MaterialTheme.colorScheme.onSurfaceVariant
             else MaterialTheme.colorScheme.error,
     )
+    if (availability == ProductDetailAvailability.SoldOut) ProductRestockDate(estimatedRestockDate)
     when (availability) {
         ProductDetailAvailability.Checking -> Unit
         ProductDetailAvailability.Unavailable -> TextButton(onClick = onCloseProduct) { Text(appText(Res.string.cd_back)) }
@@ -278,7 +283,7 @@ private fun ProductDetailPanels(
     previousCartLine: CartLine?,
     selectedOptions: Map<String, Set<String>>,
     onSelectOptions: (Map<String, Set<String>>) -> Unit,
-    imageColorGroupIds: Set<String>,
+    featuredColorGroupIds: Set<String>,
     addingConfiguredProduct: Boolean,
     onAddingConfiguredProductChange: (Boolean) -> Unit,
     onCheckAvailability: () -> Unit,
@@ -361,7 +366,7 @@ private fun ProductDetailPanels(
                 if (product.optionHint.isNotBlank()) Text(product.optionHint, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (availability != ProductDetailAvailability.Available) {
-                    ProductAvailabilityNotice(availability, onCheckAvailability, onCloseProduct)
+                    ProductAvailabilityNotice(availability, onCheckAvailability, onCloseProduct, product.estimatedRestockDate)
                 }
                 if (onCompareShops != null) CompareShopsButton(onCompareShops)
             }
@@ -428,7 +433,7 @@ private fun ProductDetailPanels(
         onQuantityChange = if (quantityCanChange) ({ qty -> quantity = qty }) else null,
         selected = selectedOptions,
         onSelectOptions = onSelectOptions,
-        imageColorGroupIds = imageColorGroupIds,
+        featuredColorGroupIds = featuredColorGroupIds,
         busy = addingConfiguredProduct,
         onBusyChange = onAddingConfiguredProductChange,
         initialPreparationNote = previousCartLine?.preparationNote,
@@ -626,100 +631,193 @@ private fun SequoProduct.storageSuggestion(): String {
 private fun ProductSuggestionsSection(
     current: SequoProductListing,
     allShops: List<SequoShop>,
-    suggestions: List<SequoProductListing>,
     onAddProduct: (String) -> Unit,
     onProductSelected: (SequoProductListing) -> Unit,
 ) {
     val managedPack = current.product.exactLibraryPackId() != null
-    var selectedTab by remember(current) { mutableStateOf(ProductSuggestionTab.SameShop) }
-    val sameShopOptions = remember(current, allShops) { sameShopProductListings(current, allShops) }
-    val otherShopOptions = remember(current, suggestions) {
-        suggestions.filterNot { it.shop.name == current.shop.name }
+    var selectedTab by rememberSaveable(current.product.id, current.shop.id, current.product.name) {
+        mutableStateOf(ProductSuggestionTab.SameShop)
     }
+    val sameShopOptions = remember(current, allShops) { sameShopProductListings(current, allShops) }
+    val otherShopOptions = remember(current, allShops) { otherShopProductListings(current, allShops) }
     val visibleSuggestions = when (selectedTab) {
         ProductSuggestionTab.SameShop -> sameShopOptions
         ProductSuggestionTab.OtherShops -> otherShopOptions
     }
+    val colors = MaterialTheme.colorScheme
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(appText(Res.string.polish_more_options), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    Column(verticalArrangement = Arrangement.spacedBy(SequoDesign.SectionGap)) {
+        Text(appText(Res.string.polish_more_options), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)),
+            shape = CircleShape,
+            color = colors.surfaceContainerLow,
+            border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.45f)),
         ) {
-            PrimaryTabRow(
-                selectedTabIndex = selectedTab.ordinal,
-                containerColor = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.primary,
+            Row(
+                Modifier.fillMaxWidth().selectableGroup().height(IntrinsicSize.Min).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 ProductSuggestionTab.entries.forEach { tab ->
                     val count = when (tab) {
                         ProductSuggestionTab.SameShop -> sameShopOptions.size
                         ProductSuggestionTab.OtherShops -> otherShopOptions.size
                     }
-                    Tab(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        text = {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                val label = when {
-                                    tab == ProductSuggestionTab.SameShop -> Res.string.polish_same_shop
-                                    managedPack -> Res.string.exact_pack_alternatives_tab
-                                    else -> Res.string.polish_other_shops
-                                }
-                                Text(appText(label), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "$count ${appText(Res.string.polish_items)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (selectedTab == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                            }
-                        },
-                    )
+                    val label = when {
+                        tab == ProductSuggestionTab.SameShop -> Res.string.polish_same_shop
+                        managedPack -> Res.string.exact_pack_alternatives_tab
+                        else -> Res.string.polish_other_shops
+                    }
+                    val selected = selectedTab == tab
+                    val fill by animateColorAsState(if (selected) colors.primary else Color.Transparent)
+                    val ink by animateColorAsState(if (selected) colors.onPrimary else colors.onSurfaceVariant)
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(fill)
+                            .selectable(selected = selected, role = Role.Tab, onClick = { selectedTab = tab })
+                            .heightIn(min = SequoDesign.ControlHeight)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "${appText(label)} ($count)",
+                            style = MaterialTheme.typography.labelLarge,
+                            textAlign = TextAlign.Center,
+                            color = ink,
+                        )
+                    }
                 }
             }
         }
         if (visibleSuggestions.isEmpty()) {
-            Text(
-                when (selectedTab) {
-                    ProductSuggestionTab.SameShop -> appText(Res.string.polish_no_same_shop)
-                    ProductSuggestionTab.OtherShops -> appText(Res.string.polish_no_other_shops)
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            val label = when (selectedTab) {
+                ProductSuggestionTab.SameShop -> Res.string.polish_no_same_shop
+                ProductSuggestionTab.OtherShops -> Res.string.polish_no_other_shops
+            }
+            Text(appText(label), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         } else {
             if (managedPack) {
                 Text(appText(Res.string.exact_pack_alternatives_note), style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    color = colors.onSurfaceVariant)
             }
-            visibleSuggestions.forEach { suggestion ->
-                CompactProductCard(
-                    shop = suggestion.shop,
-                    product = suggestion.product,
-                    comparisonPriceCfa = current.product.priceCfa.takeUnless { managedPack },
-                    relationLabel = null,
-                    onAddProduct = onAddProduct,
-                    onProductClick = { onProductSelected(suggestion) },
-                    onNegotiateClick = { onProductSelected(suggestion) },
-                    detailLabel = if (managedPack) suggestion.product.productLibraryItem?.let { exactPackUnitSummary(it) } else null,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                visibleSuggestions.forEach { suggestion ->
+                    key(suggestion.shop.id, suggestion.product.id, suggestion.product.name) {
+                        ProductSuggestionRow(
+                            listing = suggestion,
+                            reference = current.product.takeUnless { managedPack },
+                            packSummary = suggestion.product.productLibraryItem?.takeIf { managedPack }?.let { exactPackUnitSummary(it) },
+                            onAddProduct = onAddProduct,
+                            onOpen = { onProductSelected(suggestion) },
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-private enum class ProductSuggestionTab {
-    SameShop,
-    OtherShops;
+private enum class ProductSuggestionTab { SameShop, OtherShops }
 
-    val label: String
-        get() = when (this) {
-            SameShop -> "Same shop"
-            OtherShops -> "Other shops"
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProductSuggestionRow(
+    listing: SequoProductListing,
+    reference: SequoProduct?,
+    packSummary: String?,
+    onAddProduct: (String) -> Unit,
+    onOpen: () -> Unit,
+) {
+    val (shop, product) = listing
+    val colors = MaterialTheme.colorScheme
+    val comparison = if (product.availableForPurchase && product.hasKnownPrice &&
+        reference?.hasKnownPrice == true && product.priceUnitSuffix() == reference.priceUnitSuffix()
+    ) {
+        val difference = product.priceCfa.toLong() - reference.priceCfa
+        when {
+            difference > 0 -> appText(Res.string.discovery_price_more).replace("{price}", formatCfa(difference))
+            difference < 0 -> appText(Res.string.discovery_price_less).replace("{price}", formatCfa(-difference))
+            else -> null
         }
+    } else null
+    val inStock = product.availableForPurchase && product.canAcceptOrders == true
+    val rating = shop.rating?.takeIf { it.toDoubleOrNull()?.let { score -> score in 1.0..5.0 } == true }
+    val stockLabel = appText(Res.string.exact_pack_in_stock).takeIf { inStock }
+    val badge = packSummary ?: comparison ?: listOfNotNull(rating, stockLabel).joinToString(" · ")
+    val showRating = packSummary == null && comparison == null && rating != null
+    val cardShape = RoundedCornerShape(12.dp)
+
+    SequoCard(modifier = Modifier.shadow(1.dp, cardShape), shape = cardShape) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProductImage(product = product, modifier = Modifier.size(56.dp), onClick = onOpen)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(product.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    listOfNotNull(shop.name, shop.area?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    itemVerticalAlignment = Alignment.Bottom,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        if (badge.isNotBlank()) {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraSmall,
+                                color = colors.primaryContainer,
+                                contentColor = colors.onPrimaryContainer,
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (showRating) {
+                                        Icon(Icons.Filled.Star, appText(Res.string.discovery_shop_rating), Modifier.size(12.dp))
+                                    }
+                                    Text(badge, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                        ProductAvailabilityLabel(product)
+                        if (product.hasKnownPrice) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (product.isNegotiable) {
+                                    NegotiablePrice(product, onOpen, compact = true)
+                                } else {
+                                    Text(formatProductPrice(product), style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold)
+                                }
+                                if (product.availableForPurchase) ProductDiscountBadge(product, compact = true)
+                            }
+                        }
+                    }
+                    if (product.availableForPurchase && (product.hasKnownPrice || product.needsDetailsBeforeAdding)) {
+                        val needsDetails = product.needsDetailsBeforeAdding
+                        Button(
+                            onClick = { if (needsDetails) onOpen() else onAddProduct(product.id) },
+                            shape = MaterialTheme.shapes.small,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(if (needsDetails) Icons.Filled.Tune else Icons.Filled.Add, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(appText(if (needsDetails) Res.string.discovery_options else Res.string.home_add))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -742,7 +840,10 @@ private fun DetailChip(icon: ImageVector, label: String) {
 
 private fun SequoProduct.exactLibraryPackId(): String? = productLibraryItemId ?: productLibraryItem?.id
 
-private fun similarProductListings(current: SequoProductListing, allShops: List<SequoShop>): List<SequoProductListing> {
+private fun SequoShop.matchesMerchant(other: SequoShop): Boolean =
+    if (id != null && other.id != null) id == other.id else name == other.name
+
+private fun otherShopProductListings(current: SequoProductListing, allShops: List<SequoShop>): List<SequoProductListing> {
     val currentRelationKey = productRelationKey(current.product)
     val currentSubcategory = normalizedProductSubcategory(current.product)
     val exactPack = current.product.exactLibraryPackId()
@@ -750,9 +851,9 @@ private fun similarProductListings(current: SequoProductListing, allShops: List<
     fun sameFamily(product: SequoProduct): Boolean = family != null &&
         family == (product.productLibraryItem?.familyId ?: product.productReference?.id)
     return allShops
+        .filterNot { it.matchesMerchant(current.shop) }
         .flatMap { shop -> shop.products.map { product -> SequoProductListing(shop, product) } }
-        .filterNot { it.shop.name == current.shop.name && it.product.name == current.product.name }
-        .filterNot { exactPack != null && (it.product.exactLibraryPackId() == exactPack || it.shop.name == current.shop.name) }
+        .filterNot { exactPack != null && it.product.exactLibraryPackId() == exactPack }
         .filter { listing ->
             val product = listing.product
             sameFamily(product) || productRelationKey(product) == currentRelationKey ||
@@ -782,9 +883,11 @@ private fun similarProductListings(current: SequoProductListing, allShops: List<
 private fun sameShopProductListings(current: SequoProductListing, allShops: List<SequoShop>): List<SequoProductListing> {
     val currentRelationKey = productRelationKey(current.product)
     val currentSubcategory = normalizedProductSubcategory(current.product)
-    val currentShop = allShops.firstOrNull { it.name == current.shop.name } ?: current.shop
+    val shopProducts = current.shop.products.ifEmpty {
+        allShops.firstOrNull { it.matchesMerchant(current.shop) }?.products.orEmpty()
+    }
     val exactPack = current.product.exactLibraryPackId()
-    return currentShop.products
+    return shopProducts
         .filterNot { product ->
             if (exactPack != null) product.exactLibraryPackId() == exactPack || product.id == current.product.id
             else product.name == current.product.name
