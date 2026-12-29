@@ -200,7 +200,7 @@ internal fun ShopReportSheet(
                 }
                 SequoActionButton(
                     onClick = {
-                        if (canSend && reason != null) send(reason, cleanDetails)
+                        if (canSend) send(reason, cleanDetails)
                     },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = canSend && !saving,
