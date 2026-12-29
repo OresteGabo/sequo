@@ -1,0 +1,9 @@
+<resources>
+    <string name="checkout_payment_kkiapay_title">Mobile money with KKiaPay</string>
+    <string name="checkout_payment_sandbox_flow">Sandbox · Use a KKiaPay test number. No real money is moved. Check your payment in Orders after returning to Sequo.</string>
+    <string name="checkout_payment_live_flow">Choose Mixx by Yas or Moov Flooz in KKiaPay. Return to Orders to check your payment confirmation.</string>
+    <string name="checkout_payment_sandbox_unavailable">KKiaPay Sandbox is currently unavailable for this test basket.</string>
+    <string name="checkout_payment_sandbox_needs_test_basket">KKiaPay is in Sandbox mode. Use the designated test products to try payment.</string>
+    <string name="checkout_payment_check_availability">Check payment availability</string>
+    <string name="checkout_payment_sandbox_badge">Sandbox · No charge</string>
+</resources>

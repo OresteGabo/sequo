@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,11 +59,13 @@ import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
 import dev.orestegabo.sequo.core.catalog.DeliveryAddressInput
 import dev.orestegabo.sequo.core.platform.DeliveryCoordinates
 import dev.orestegabo.sequo.core.platform.deliveryPin
+import dev.orestegabo.sequo.core.platform.isInTogo
 import dev.orestegabo.sequo.core.platform.rememberCurrentDeliveryLocation
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.feature.settings.appText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
 import sequo.shared.generated.resources.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,6 +76,7 @@ internal fun DeliveryAddressEditor(
     onSave: suspend (String?, DeliveryAddressInput) -> Unit,
 ) {
     var label by remember { mutableStateOf(initial?.label.orEmpty()) }
+    var kind by remember { mutableStateOf(initial?.kind ?: "HOME") }
     var recipient by remember { mutableStateOf(initial?.recipientName.orEmpty()) }
     var phone by remember { mutableStateOf(initial?.phoneNumber.orEmpty()) }
     var city by remember { mutableStateOf(initial?.city.orEmpty()) }
@@ -85,13 +90,14 @@ internal fun DeliveryAddressEditor(
     var busy by remember { mutableStateOf(false) }
     var locating by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    var locationFailed by remember { mutableStateOf(false) }
+    var locationProblem by remember { mutableStateOf<StringResource?>(null) }
     val currentLocation = rememberCurrentDeliveryLocation()
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val coordinates = deliveryPin(pin)
+    val pinOutsideTogo = coordinates != null && !coordinates.isInTogo()
     val complete = label.isNotBlank() && recipient.isNotBlank() && phone.count(Char::isDigit) in 8..15 &&
-        city.isNotBlank() && coordinates != null
+        city.isNotBlank() && coordinates != null && !pinOutsideTogo
     val canDismiss = !busy && !locating
 
     fun dismiss() {
@@ -101,19 +107,22 @@ internal fun DeliveryAddressEditor(
     fun useCurrentLocation() {
         if (busy || locating) return
         locating = true
-        locationFailed = false
+        locationProblem = null
         scope.launch {
             try {
                 val point = currentLocation()
-                if (point == null) locationFailed = true
-                else {
-                    pin = point.mapLink()
-                    failed = false
+                when {
+                    point == null || !point.valid() -> locationProblem = Res.string.cart_address_location_failed
+                    !point.isInTogo() -> locationProblem = Res.string.cart_address_location_outside_togo
+                    else -> {
+                        pin = point.mapLink()
+                        failed = false
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                locationFailed = true
+                locationProblem = Res.string.cart_address_location_failed
             } finally {
                 locating = false
             }
@@ -132,7 +141,7 @@ internal fun DeliveryAddressEditor(
             streetHint = street.trim().ifBlank { null },
             latitude = point.latitude,
             longitude = point.longitude,
-            kind = initial?.kind ?: "HOME",
+            kind = kind,
         )
         busy = true
         failed = false
@@ -204,6 +213,24 @@ internal fun DeliveryAddressEditor(
                         }
                     }
                     AddressEditorSection(appText(Res.string.cart_address_details_section), Icons.Outlined.Home) {
+                        val labelPresets = listOf(
+                            "HOME" to appText(Res.string.cart_address_label_home),
+                            "WORK" to appText(Res.string.cart_address_label_work),
+                            "OTHER" to appText(Res.string.cart_address_label_friend),
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((presetKind, presetLabel) in labelPresets) {
+                                AssistChip(
+                                    onClick = {
+                                        label = presetLabel
+                                        kind = presetKind
+                                        failed = false
+                                    },
+                                    enabled = !busy,
+                                    label = { Text(presetLabel) },
+                                )
+                            }
+                        }
                         AddressEditorField(label, appText(Res.string.cart_address_label), enabled = !busy) {
                             label = it.take(180)
                             failed = false
@@ -218,7 +245,7 @@ internal fun DeliveryAddressEditor(
                         }
                         AddressEditorField(
                             value = street,
-                            label = appText(Res.string.cart_address_street),
+                            label = appText(Res.string.friend_delivery_landmark_directions),
                             enabled = !busy,
                             singleLine = false,
                         ) {
@@ -229,13 +256,14 @@ internal fun DeliveryAddressEditor(
                     DeliveryAddressPin(
                         pin = pin,
                         hasCoordinates = coordinates != null,
+                        pinOutsideTogo = pinOutsideTogo,
                         enabled = !busy,
                         locating = locating,
-                        locationFailed = locationFailed,
+                        locationProblem = locationProblem,
                         onPinChanged = {
                             pin = it.take(2000)
                             failed = false
-                            locationFailed = false
+                            locationProblem = null
                         },
                         onLocate = ::useCurrentLocation,
                     )

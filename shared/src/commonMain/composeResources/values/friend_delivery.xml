@@ -1,0 +1,23 @@
+<resources>
+    <string name="friend_delivery_title">Deliver to someone else</string>
+    <string name="friend_delivery_invite">Send a request with their Sequo ID or create a private link to share. They will choose the delivery spot.</string>
+    <string name="friend_delivery_id">Recipient’s Sequo ID</string>
+    <string name="friend_delivery_send">Send request</string>
+    <string name="friend_delivery_create_link">Create a private link</string>
+    <string name="friend_delivery_copy_link">Copy link to share</string>
+    <string name="friend_delivery_link_copied">Copied. Send it to the recipient.</string>
+    <string name="friend_delivery_copy_failed">Could not copy the link. Try again.</string>
+    <string name="friend_delivery_waiting">Waiting for the recipient to share where to deliver. You can return to this checkout later.</string>
+    <string name="friend_delivery_checkout_waiting">The recipient needs to confirm the location before checkout.</string>
+    <string name="friend_delivery_ready">The recipient confirmed the destination. Choose a delivery option to continue.</string>
+    <string name="friend_delivery_declined">The recipient declined the request. You can choose another destination.</string>
+    <string name="friend_delivery_expired">The request expired. You can send a new one.</string>
+    <string name="friend_delivery_cancelled">Request cancelled.</string>
+    <string name="friend_delivery_cancel">Cancel request</string>
+    <string name="friend_delivery_failed">Could not update the request. Check the Sequo ID or refresh and try again.</string>
+    <string name="friend_delivery_payment_destination">Destination confirmed by recipient</string>
+    <string name="friend_delivery_open_map">Open a map to choose a spot</string>
+    <string name="friend_delivery_map_failed">Could not open the map. You can still enter the pin below.</string>
+    <string name="friend_delivery_landmark_directions">Landmark and directions (optional)</string>
+    <string name="friend_delivery_handoff_code">If the courier asks for a delivery code, share the code from your order with the recipient.</string>
+</resources>

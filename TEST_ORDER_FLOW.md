@@ -31,9 +31,11 @@ You can also keep your usual Apple login in the customer app. The dedicated cust
 4. Keep the first basket to **one shop**, containing only `[TEST]` products. Mixed real/test baskets are refused.
 5. At checkout, select the saved test address in Lomé. Test baskets can use a fictional Tokoin quote origin when normal routing is not configured.
 6. Choose **Point de Relai / relay pickup**, then **[TEST] SequoHub Tokoin**.
-7. Review the displayed CFA prices and select **Place test order · no charge**.
-8. Open **Orders** and tap **Confirm test payment** in the labelled test-order panel.
-9. Keep the order reference handy. Payment confirmation can be retried safely; it does not create a second order.
+7. Review the displayed CFA prices and tap **Continue with KKiaPay**. Tap the same button on the browser payment page to open the KKiaPay Sandbox widget.
+8. Select a Togo mobile-money operator and enter a test number confirmed by KKiaPay for that operator.
+9. Return to **Orders** and use **Check payment** to verify the result before trying to pay again. Once the order is confirmed, keep its reference handy.
+
+An isolated local fixture build without a configured KKiaPay integration can use **Place test order · no charge**, followed by **Confirm test payment** in **Orders**.
 
 **Expected:** the order appears in the vendor's normal incoming-order queue. No wallet is contacted, no money is moved, and there is no provider payment receipt. A normal product or another customer's checkout cannot use this confirmation.
 

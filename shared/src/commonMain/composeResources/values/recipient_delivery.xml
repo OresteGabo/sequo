@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recipient_delivery_requests">Delivery requests</string>
+    <string name="recipient_delivery_request">Delivery for you</string>
+    <string name="recipient_delivery_share_id">Share this Sequo ID so a friend can send you a delivery request.</string>
+    <string name="recipient_delivery_copy">Copy Sequo ID</string>
+    <string name="recipient_delivery_copied">Sequo ID copied</string>
+    <string name="recipient_delivery_empty">No delivery requests are waiting for your reply.</string>
+    <string name="recipient_delivery_sender">A Sequo customer</string>
+    <string name="recipient_delivery_consent">The assigned rider can use your pin, phone number and directions for this delivery. The sender receives your answer and the delivery quote.</string>
+    <string name="recipient_delivery_saved">Use a saved address</string>
+    <string name="recipient_delivery_phone">Phone the rider can call</string>
+    <string name="recipient_delivery_area">Neighbourhood</string>
+    <string name="recipient_delivery_landmark">Nearby landmark</string>
+    <string name="recipient_delivery_directions">Directions for the rider (optional)</string>
+    <string name="recipient_delivery_required">Add your name, a Togolese phone number, city, neighbourhood, landmark and pin to share your location.</string>
+    <string name="recipient_delivery_share">Share for this delivery</string>
+    <string name="recipient_delivery_decline">Decline request</string>
+    <string name="recipient_delivery_later">Reply later</string>
+    <string name="recipient_delivery_unavailable">This delivery request is unavailable.</string>
+    <string name="recipient_delivery_send_error">Could not send your reply. Check your information and try again.</string>
+    <string name="recipient_delivery_notice_title">You have a delivery request</string>
+    <string name="recipient_delivery_notice_detail">Open delivery requests to reply.</string>
+</resources>

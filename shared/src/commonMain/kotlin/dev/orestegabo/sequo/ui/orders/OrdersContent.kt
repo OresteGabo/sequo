@@ -45,6 +45,7 @@ import dev.orestegabo.sequo.core.catalog.CustomerDeliveryPin
 import dev.orestegabo.sequo.core.catalog.CustomerPickupOutcome
 import dev.orestegabo.sequo.core.catalog.CustomerDeliveryTracking
 import dev.orestegabo.sequo.core.catalog.OrderedProduct
+import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -129,6 +130,7 @@ internal fun OrdersContent(
     var failed by remember(sessionKey) { mutableStateOf(false) }
     var ordersReadFailed by remember(sessionKey) { mutableStateOf(false) }
     var loadedOnce by remember(sessionKey) { mutableStateOf(false) }
+    val allowManualTestPayment = NetworkConfig.Environment == "LOCAL_FIXTURE"
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val readCheckouts by rememberUpdatedState(loadCheckouts)
     val readOrders by rememberUpdatedState(loadOrders)
@@ -170,7 +172,10 @@ internal fun OrdersContent(
                 }
                 val activeOrder = orders.any { it.order.orderStatus == "ACCEPTED_FOR_FULFILLMENT" }
                 val confirmedCheckouts = orders.mapTo(mutableSetOf()) { it.order.checkoutId }
-                val pendingPayment = checkouts.any { it.status == "AWAITING_WEBHOOK" && it.checkoutId !in confirmedCheckouts }
+                val pendingPayment = checkouts.any { checkout ->
+                    checkout.status == "AWAITING_WEBHOOK" && checkout.checkoutId !in confirmedCheckouts &&
+                        (allowManualTestPayment || !checkout.testOrder || checkout.paymentProvider == "kkiapay")
+                }
                 val needsOrderReadback = !checkedCompletedCheckout && checkouts.any {
                     it.status == "COMPLETED" && it.checkoutId !in confirmedCheckouts
                 }
@@ -437,13 +442,18 @@ internal fun OrdersContent(
                     if (showPaymentControls && row.kkiapay && !row.persistedOrder && row.status == "AWAITING_WEBHOOK") {
                         KkiapayOrderControls(row.id, row.paymentSandbox, startKkiapayPayment, refreshKkiapayPayment, onChanged = { refresh++ })
                     }
-                    if (showTestTools && row.testOrder && (!row.kkiapay || row.persistedOrder)) {
+                    if (showTestTools && row.testOrder && (row.persistedOrder || (allowManualTestPayment && !row.kkiapay))) {
                         TestOrderControls(
                             row.checkoutId, row.persistedOrder, row.status, refresh, confirmTestPayment, loadTestDispatch, assignTestRider,
                             onChanged = { refresh++ }, trackingStage = row.progress?.current,
                         )
                     }
-                    if (showTestTools && dev.orestegabo.sequo.core.network.NetworkConfig.Environment == "DEMO") {
+                    if (showTestTools && !allowManualTestPayment && row.testOrder && !row.kkiapay &&
+                        !row.persistedOrder && row.status == "AWAITING_WEBHOOK"
+                    ) {
+                        Text(appText(Res.string.payment_old_practice_checkout), style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (showTestTools && NetworkConfig.Environment == "DEMO") {
                         DemoOrderControls(row.checkoutId, refresh, loadDemoJourney, advanceDemoJourney, onChanged = { refresh++ })
                     }
                     if (row.pickupOrder) CustomerPickupConfirmationContent(

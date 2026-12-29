@@ -47,6 +47,8 @@ internal class MerchantNotAcceptingOrders(
 
 internal class DeliveryOptionUnavailable(cause: SequoApiException) : Exception(cause)
 
+internal class DeliveryAddressOutsideZone(cause: SequoApiException) : Exception(cause)
+
 internal class DeliveryModeRequired(
     cause: SequoApiException,
     val unavailableModes: List<DeliveryModeRestriction>,
@@ -112,11 +114,13 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
         relayPointId: String? = null,
         deliveryMode: String? = null,
         redeemLoyaltyPoints: Boolean = false,
+        deliveryRequestId: String? = null,
     ): CartQuote = try {
         client.get("/api/cart/quote") {
             bearerAuth(token)
             addressId?.let { parameter("addressId", it) }
             relayPointId?.let { parameter("relayPointId", it) }
+            deliveryRequestId?.let { parameter("deliveryRequestId", it) }
             deliveryMode?.let { parameter("deliveryMode", it) }
             if (redeemLoyaltyPoints) parameter("redeemLoyaltyPoints", true)
         }.body<CartQuote>().copy(redeemLoyaltyPoints = redeemLoyaltyPoints)
@@ -131,6 +135,7 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
             "product_out_of_stock", "product_selection_unavailable", "product_unavailable", "relay_items_not_supported" ->
                 CartItemsBlocked(error, code, details?.items.orEmpty(), details?.cartItemIds.orEmpty(), details?.productId)
             "delivery_option_unavailable" -> DeliveryOptionUnavailable(error)
+            "delivery_address_outside_zone" -> DeliveryAddressOutsideZone(error)
             "delivery_mode_required" -> DeliveryModeRequired(error, details?.unavailableDeliveryModes.orEmpty())
             else -> error
         }
@@ -173,6 +178,7 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
                     quoteRevision = quote.revision,
                     paymentProvider = paymentProvider,
                     addressId = quote.addressId,
+                    deliveryRequestId = quote.deliveryRequestId,
                     relayPointId = quote.relayPointId,
                     deliveryMode = quote.deliveryOption?.id,
                     testOrder = quote.testOrderAvailable,
@@ -394,6 +400,7 @@ internal data class CartQuote(
     val loyaltyPointsApplied: Int = 0,
     val welcomeCreditAppliedCfa: Int = 0,
     val welcomeCreditPending: Boolean = false,
+    val deliveryRequestId: String? = null,
     @Transient val redeemLoyaltyPoints: Boolean = false,
 )
 
@@ -401,6 +408,7 @@ internal data class CartQuote(
 @Serializable
 private data class CartCheckoutRequest(
     val quoteRevision: String,
+    val deliveryRequestId: String? = null,
     val paymentProvider: String,
     val addressId: String? = null,
     val relayPointId: String? = null,

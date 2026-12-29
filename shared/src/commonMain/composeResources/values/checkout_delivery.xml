@@ -1,0 +1,23 @@
+<resources>
+    <string name="checkout_header_title">Checkout</string>
+    <string name="checkout_header_delivery">Delivery &amp; destination</string>
+    <string name="checkout_delivery_method">Delivery method</string>
+    <string name="checkout_delivery_address">Delivery address</string>
+    <string name="checkout_quote_missing_pin_title">Add a delivery pin</string>
+    <string name="checkout_quote_outside_togo_title">This pin is outside Togo</string>
+    <string name="checkout_quote_outside_zone_title">Outside our delivery area</string>
+    <string name="checkout_quote_recipient_outside_zone">The recipient’s pin is outside our current delivery area. Cancel the request to ask for a different spot, or choose another delivery option.</string>
+    <string name="checkout_quote_addresses_unavailable">Couldn’t load your addresses</string>
+    <string name="checkout_quote_relays_unavailable">Couldn’t load pickup points</string>
+    <string name="checkout_quote_reload_details">Check your connection, then try again.</string>
+    <string name="checkout_quote_no_relays_title">No pickup points available for this basket</string>
+    <string name="checkout_quote_unavailable_title">Couldn’t get a delivery quote</string>
+    <string name="checkout_quote_update_pin">Update map pin</string>
+    <string name="checkout_quote_try_again">Try again</string>
+    <string name="checkout_quote_refresh">Refresh quote</string>
+    <string name="checkout_quote_try_relay">Try relay pickup</string>
+    <string name="checkout_quote_try_home">Try home delivery</string>
+    <string name="checkout_quote_fix_address_to_continue">Update address to continue</string>
+    <string name="checkout_quote_new_destination_required">Choose another destination</string>
+    <string name="checkout_quote_waiting_for_recipient">Waiting for recipient</string>
+</resources>
