@@ -45,6 +45,8 @@ internal class MerchantNotAcceptingOrders(
     items: List<CartItemBlock> = emptyList(),
 ) : CartItemsBlocked(cause, "merchant_not_accepting_orders", items, cartItemIds)
 
+internal class CartBatchSaveUnavailable(cause: SequoApiException) : Exception(cause)
+
 internal class DeliveryOptionUnavailable(cause: SequoApiException) : Exception(cause)
 
 internal class DeliveryAddressOutsideZone(cause: SequoApiException) : Exception(cause)
@@ -96,11 +98,20 @@ internal class CartApiClient(private val client: HttpClient = createSequoHttpCli
             setBody(CartSaveForLaterRequest(savedForLater))
         }.body()
 
-    suspend fun setSavedForLater(token: String, lineIds: List<String>, savedForLater: Boolean): CartSnapshot =
-        client.put("/api/cart/items/saved-for-later") {
-            bearerAuth(token)
-            setBody(CartBatchSaveForLaterRequest(lineIds, savedForLater))
-        }.body()
+    suspend fun setSavedForLater(token: String, lineIds: List<String>, savedForLater: Boolean): CartSnapshot {
+        lineIds.singleOrNull()?.let { return setSavedForLater(token, it, savedForLater) }
+        return try {
+            client.put("/api/cart/items/saved-for-later") {
+                bearerAuth(token)
+                setBody(CartBatchSaveForLaterRequest(lineIds, savedForLater))
+            }.body()
+        } catch (error: SequoApiException) {
+            if (lineIds.size > 1 && (error.statusCode == HttpStatusCode.NotFound.value ||
+                    error.statusCode == HttpStatusCode.MethodNotAllowed.value)
+            ) throw CartBatchSaveUnavailable(error)
+            throw error
+        }
+    }
 
     suspend fun remove(token: String, lineId: String): CartSnapshot =
         client.delete("/api/cart/items/$lineId") { bearerAuth(token) }.body()
@@ -368,6 +379,15 @@ internal data class CartLine(
     val unavailableOptionIds: List<String> = emptyList(),
 )
 
+// Older catalog responses omit the line restriction but include the product's server category.
+internal val CartLine.relayBlockReason: String?
+    get() = relayRestriction ?: when (product.category?.lowercase()) {
+        "food", "grocery" -> "FOOD_OR_GROCERY"
+        "perishable" -> "PERISHABLE"
+        "sensitive", "pharmacy" -> "SENSITIVE"
+        else -> null
+    }
+
 @Serializable
 internal data class CartProduct(
     val id: String,
@@ -376,6 +396,7 @@ internal data class CartProduct(
     val imageUrl: String? = null,
     val imageUrls: List<String> = emptyList(),
     val thumbnailUrl: String? = null,
+    val category: String? = null,
 )
 
 @Serializable

@@ -10,7 +10,7 @@
     <string name="checkout_quote_addresses_unavailable">Impossible de charger vos adresses</string>
     <string name="checkout_quote_relays_unavailable">Impossible de charger les points relais</string>
     <string name="checkout_quote_reload_details">Vérifiez votre connexion, puis réessayez.</string>
-    <string name="checkout_quote_no_relays_title">Aucun point relais disponible pour ce panier</string>
+    <string name="checkout_quote_no_relays_title">Aucun point relais disponible pour le moment</string>
     <string name="checkout_quote_unavailable_title">Impossible de calculer le tarif de livraison</string>
     <string name="checkout_quote_update_pin">Modifier le point</string>
     <string name="checkout_quote_try_again">Réessayer</string>
@@ -20,4 +20,5 @@
     <string name="checkout_quote_fix_address_to_continue">Modifiez l’adresse pour continuer</string>
     <string name="checkout_quote_new_destination_required">Choisissez une autre destination</string>
     <string name="checkout_quote_waiting_for_recipient">En attente du destinataire</string>
+    <string name="checkout_relay_review_items">Vérifiez les articles à retirer</string>
 </resources>

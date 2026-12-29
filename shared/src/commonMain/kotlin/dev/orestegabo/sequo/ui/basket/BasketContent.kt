@@ -52,9 +52,11 @@ import dev.orestegabo.sequo.core.catalog.DeliveryModeRestriction
 import dev.orestegabo.sequo.core.catalog.DeliveryOptionUnavailable
 import dev.orestegabo.sequo.core.catalog.FriendDeliveryRequest
 import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
+import dev.orestegabo.sequo.core.catalog.CartBatchSaveUnavailable
 import dev.orestegabo.sequo.core.catalog.CartItemBlock
 import dev.orestegabo.sequo.core.catalog.CartItemsBlocked
 import dev.orestegabo.sequo.core.catalog.RelayDestination
+import dev.orestegabo.sequo.core.catalog.relayBlockReason
 import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.platform.DeliveryCoordinates
@@ -115,7 +117,7 @@ internal fun BasketContent(
     var promoResult by remember { mutableStateOf<CartPromoCodeResult?>(null) }
     var applyingPromo by remember { mutableStateOf(false) }
     var splitting by remember { mutableStateOf(false) }
-    var splitFailed by remember { mutableStateOf(false) }
+    var splitError by remember { mutableStateOf<StringResource?>(null) }
     var splitLineIds by remember { mutableStateOf(emptySet<String>()) }
     val scope = rememberCoroutineScope()
     val updating = busy || pendingLineIds.isNotEmpty() || splitting
@@ -179,8 +181,8 @@ internal fun BasketContent(
 
     val checkoutOpen = step != CheckoutStep.Cart
     val hasUnavailableItems = (cart.items + cart.savedItems).any { !it.available }
-    val homeOnlyItems = cart.items.filter { it.relayRestriction != null }
-    val relayBlocked = homeOnlyItems.isNotEmpty()
+    val cartRelayRestrictions = remember(cart.items) { relayRestrictionsByLine(cart.items) }
+    val cartBlocksRelay = cartRelayRestrictions.isNotEmpty() || cart.items.any { !it.available }
     val itemsFromSplit = cart.savedItems.filter { it.id in splitLineIds }
     var addresses by remember { mutableStateOf<List<SavedDeliveryAddress>?>(null) }
     var addressesFailed by remember { mutableStateOf(false) }
@@ -228,7 +230,7 @@ internal fun BasketContent(
     }
 
     LaunchedEffect(checkoutOpen, relayPickup, updating, cart.items, quoteRefresh) {
-        if (!checkoutOpen || !relayPickup || updating || relayBlocked) return@LaunchedEffect
+        if (!checkoutOpen || !relayPickup || updating || cartBlocksRelay) return@LaunchedEffect
         relayPoints = null
         relaysFailed = false
         try {
@@ -269,7 +271,7 @@ internal fun BasketContent(
         }
     }
     val selectedRelayAvailable = !relayPickup ||
-        (!relayBlocked && !relaysFailed && relayPoints.orEmpty().any { it.id == relayPointId })
+        (!cartBlocksRelay && !relaysFailed && relayPoints.orEmpty().any { it.id == relayPointId })
     var quote by remember(cart.items, selectedAddress, addressRevision, relayPointId, relayPickup, friendDelivery, deliveryRequestId, deliveryMode, usePoints, quoteRefresh) {
         mutableStateOf<CartQuote?>(null)
     }
@@ -286,7 +288,7 @@ internal fun BasketContent(
         selectedAddressAvailable, selectedRelayAvailable, updating, quoteRefresh, usePoints, deliveryRequestId,
     ) {
         if (!checkoutOpen || updating || !selectedAddressAvailable || addressPinProblem != null ||
-            (relayPickup && (relayBlocked || relayPointId == null))
+            (relayPickup && (cartBlocksRelay || relayPointId == null))
         ) return@LaunchedEffect
         if (!selectedRelayAvailable) {
             quoteFailure = QuoteFailure.Unavailable
@@ -343,6 +345,13 @@ internal fun BasketContent(
             relayPickup == (it.fulfillmentMode == "RELAY") && it.redeemLoyaltyPoints == usePoints &&
             (deliveryMode == null || it.deliveryOption?.id == deliveryMode)
     }
+    val cartQuoteBlock = quoteFailure as? QuoteFailure.BlockedItems
+    val isRelayQuoteBlock = relayPickup && cartQuoteBlock?.code == "relay_items_not_supported"
+    val relayRestrictions = if (isRelayQuoteBlock) {
+        relayRestrictionsByLine(cart.items, cartQuoteBlock.items)
+    } else cartRelayRestrictions
+    val relayBlocked = cartBlocksRelay || relayRestrictions.isNotEmpty()
+
     val destinationMessage = if (friendDelivery) {
         Res.string.friend_delivery_checkout_waiting.takeUnless { selectedAddressAvailable }
     } else if (relayPickup) {
@@ -373,7 +382,8 @@ internal fun BasketContent(
         quoteFailure == QuoteFailure.Unavailable || quoteFailure == QuoteFailure.OutsideZone -> CheckoutDeliveryIssue.QuoteUnavailable
         else -> null
     }
-    val blockedArticles = (quoteFailure as? QuoteFailure.BlockedItems)?.items.orEmpty()
+    val blockedArticles = if (isRelayQuoteBlock && relayRestrictions.isNotEmpty()) emptyList()
+        else cartQuoteBlock?.items.orEmpty()
     val incompatibleModes = (quoteFailure as? QuoteFailure.IncompatibleModes)?.modes
     val quoteFailureMessage = when {
         (quoteFailure as? QuoteFailure.BlockedItems)?.code == "merchant_not_accepting_orders" -> Res.string.cart_merchant_not_accepting_orders
@@ -415,6 +425,7 @@ internal fun BasketContent(
     }
 
     fun selectFulfillment(pickup: Boolean, forFriend: Boolean = false) {
+        splitError = null
         friendDelivery = forFriend
         relayPickup = pickup
         relayPointId = null
@@ -424,7 +435,7 @@ internal fun BasketContent(
     fun updateSplit(lineIds: List<String>, savedForLater: Boolean, pickupAfter: Boolean) {
         if (lineIds.isEmpty() || splitting || !editingEnabled) return
         splitting = true
-        splitFailed = false
+        splitError = null
         scope.launch {
             try {
                 onSetAsideBatch(lineIds, savedForLater)
@@ -432,8 +443,10 @@ internal fun BasketContent(
                 selectFulfillment(pickupAfter)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: CartBatchSaveUnavailable) {
+                splitError = Res.string.cart_relay_split_individual
             } catch (_: Exception) {
-                splitFailed = true
+                splitError = Res.string.cart_relay_split_failed
             } finally {
                 splitting = false
             }
@@ -645,10 +658,10 @@ internal fun BasketContent(
                             if (itemsFromSplit.isNotEmpty()) {
                                 SplitDeliveryNotice(
                                     enabled = editingEnabled,
-                                    failed = splitFailed,
                                     onUndo = { updateSplit(itemsFromSplit.map { it.id }, savedForLater = false, pickupAfter = true) },
                                 )
                             }
+                            splitError?.let { CheckoutMessage(appText(it), error = true) }
                             CheckoutDeliveryContent(
                                 addresses = addresses,
                                 addressesFailed = addressesFailed,
@@ -657,6 +670,7 @@ internal fun BasketContent(
                                 onAddressEditRequestHandled = { editAddressRequested = false },
                                 destinationIssue = deliveryIssueContent,
                                 activeLines = cart.items,
+                                relayRestrictions = relayRestrictions,
                                 relayPickup = relayPickup,
                                 friendDelivery = friendDelivery,
                                 friendDestination = {
@@ -680,12 +694,11 @@ internal fun BasketContent(
                                 deliveryModeChanged = deliveryModeChanged,
                                 enabled = editingEnabled,
                                 splitPending = splitting,
-                                splitFailed = splitFailed && itemsFromSplit.isEmpty(),
-                                onSplitForPickup = {
-                                    updateSplit(homeOnlyItems.map { it.id }, savedForLater = true, pickupAfter = true)
+                                onSaveForLater = { lineIds ->
+                                    updateSplit(lineIds, savedForLater = true, pickupAfter = relayPickup)
                                 },
                                 onSplitForHomeDelivery = {
-                                    val pickupLineIds = cart.items.filter { it.relayRestriction == null && it.available }.map { it.id }
+                                    val pickupLineIds = cart.items.filter { it.available && it.id !in relayRestrictions }.map { it.id }
                                     updateSplit(pickupLineIds, savedForLater = true, pickupAfter = false)
                                 },
                                 onFulfillmentChanged = { pickup ->
@@ -808,6 +821,7 @@ internal fun BasketContent(
                 deliveryIssue?.recovery == DeliveryRecovery.EditPin -> Res.string.checkout_quote_fix_address_to_continue
                 deliveryIssue == CheckoutDeliveryIssue.RecipientOutsideCoverage -> Res.string.checkout_quote_new_destination_required
                 deliveryIssue == CheckoutDeliveryIssue.NoRelays -> Res.string.checkout_quote_new_destination_required
+                relayPickup && (relayBlocked || blockedArticles.isNotEmpty()) -> Res.string.checkout_relay_review_items
                 friendDelivery && deliveryRequestId == null -> Res.string.checkout_quote_waiting_for_recipient
                 else -> Res.string.cart_continue_payment
             })
@@ -896,7 +910,7 @@ private fun CheckoutMessage(text: String, error: Boolean = false) {
 }
 
 @Composable
-private fun SplitDeliveryNotice(enabled: Boolean, failed: Boolean, onUndo: () -> Unit) {
+private fun SplitDeliveryNotice(enabled: Boolean, onUndo: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -909,7 +923,6 @@ private fun SplitDeliveryNotice(enabled: Boolean, failed: Boolean, onUndo: () ->
                 Icon(Icons.Outlined.BookmarkBorder, contentDescription = null, modifier = Modifier.size(20.dp), tint = colors.primary)
                 CheckoutMessage(appText(Res.string.cart_relay_split_saved))
             }
-            if (failed) CheckoutMessage(appText(Res.string.cart_relay_split_failed), error = true)
             TextButton(onClick = onUndo, enabled = enabled) { Text(appText(Res.string.cart_relay_split_undo)) }
         }
     }
@@ -1170,6 +1183,16 @@ private fun CheckoutOrderSummary(quote: CartQuote, cart: CartSnapshot, usePoints
             CartAmount(appText(Res.string.basket_payment_total), quote.totalCfa, strong = true)
         }
     }
+}
+
+internal fun relayRestrictionsByLine(
+    lines: List<CartLine>,
+    quoteBlocks: List<CartItemBlock> = emptyList(),
+): Map<String, String> {
+    val quoteReasons = quoteBlocks.associate { it.cartItemId to it.reason }
+    return lines.filter { it.available }.mapNotNull { line ->
+        (quoteReasons[line.id] ?: line.relayBlockReason)?.let { line.id to it }
+    }.toMap()
 }
 
 private sealed interface QuoteFailure {

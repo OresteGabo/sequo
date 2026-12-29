@@ -10,7 +10,7 @@
     <string name="checkout_quote_addresses_unavailable">Couldn’t load your addresses</string>
     <string name="checkout_quote_relays_unavailable">Couldn’t load pickup points</string>
     <string name="checkout_quote_reload_details">Check your connection, then try again.</string>
-    <string name="checkout_quote_no_relays_title">No pickup points available for this basket</string>
+    <string name="checkout_quote_no_relays_title">No pickup points available right now</string>
     <string name="checkout_quote_unavailable_title">Couldn’t get a delivery quote</string>
     <string name="checkout_quote_update_pin">Update map pin</string>
     <string name="checkout_quote_try_again">Try again</string>
@@ -20,4 +20,5 @@
     <string name="checkout_quote_fix_address_to_continue">Update address to continue</string>
     <string name="checkout_quote_new_destination_required">Choose another destination</string>
     <string name="checkout_quote_waiting_for_recipient">Waiting for recipient</string>
+    <string name="checkout_relay_review_items">Review pickup items</string>
 </resources>

@@ -3,7 +3,9 @@ package dev.orestegabo.sequo
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import dev.orestegabo.sequo.core.catalog.*
+import dev.orestegabo.sequo.core.network.SequoApiException
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
+import dev.orestegabo.sequo.core.network.defaultNetworkJson
 import dev.orestegabo.sequo.model.ProductOptionSelection
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -70,7 +72,7 @@ class CartQuantityClientTest {
         server.start()
         val client = CartApiClient(createSequoHttpClient("http://127.0.0.1:${server.address.port}"))
         try {
-            val setAside = client.setSavedForLater("fixture-token", saved.id, true)
+            val setAside = client.setSavedForLater("fixture-token", listOf(saved.id), true)
             assertEquals(listOf(active), setAside.items)
             assertEquals(listOf(saved), setAside.savedItems)
             assertEquals(1000, setAside.subtotalCfa)
@@ -81,6 +83,67 @@ class CartQuantityClientTest {
             assertEquals(listOf(active, saved), restored.items)
             assertTrue(restored.savedItems.isEmpty())
             assertEquals(listOf(true, false).map { "PUT" to buildJsonObject { put("savedForLater", it) } }, updates)
+        } finally {
+            client.close()
+            server.stop(0)
+        }
+    }
+
+    @Test fun relayBlockReasonUsesServerRestrictionsAndSupportsOlderCartResponses() {
+        val line = defaultNetworkJson.decodeFromString<CartLine>(
+            """{"id":"line-1","product":{"id":"grocery-1","name":"Rice","category":"GROCERY"},
+                "quantity":1,"selections":[],"lineTotalCfa":1000,"available":true}""",
+        )
+        assertEquals("FOOD_OR_GROCERY", line.relayBlockReason)
+        assertEquals("SERVER_RULE", line.copy(relayRestriction = "SERVER_RULE").relayBlockReason)
+
+        val categories = mapOf(
+            "food" to "FOOD_OR_GROCERY",
+            "perishable" to "PERISHABLE",
+            "sensitive" to "SENSITIVE",
+            "pharmacy" to "SENSITIVE",
+            "electronics" to null,
+            null to null,
+        )
+        for ((category, reason) in categories) {
+            assertEquals(reason, line.copy(product = line.product.copy(category = category)).relayBlockReason)
+        }
+    }
+
+    @Test fun missingBatchSaveEndpointIsReportedWithoutAttemptingIndividualWrites() = runBlocking {
+        val paths = mutableListOf<String>()
+        val batches = mutableListOf<JsonObject>()
+        var responseStatus = 404
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/cart/items/") { exchange ->
+            paths += exchange.requestURI.path
+            batches += Json.parseToJsonElement(exchange.requestBody.readBytes().decodeToString()).jsonObject
+            exchange.sendResponseHeaders(responseStatus, -1)
+            exchange.close()
+        }
+        server.start()
+        val client = CartApiClient(createSequoHttpClient("http://127.0.0.1:${server.address.port}"))
+        try {
+            val ids = listOf("line-small", "line-large")
+            for (status in listOf(404, 405)) {
+                responseStatus = status
+                val failure = assertFailsWith<CartBatchSaveUnavailable> {
+                    client.setSavedForLater("fixture-token", ids, true)
+                }
+                assertEquals(status, (failure.cause as SequoApiException).statusCode)
+            }
+            responseStatus = 403
+            val denied = assertFailsWith<SequoApiException> {
+                client.setSavedForLater("fixture-token", ids, true)
+            }
+            assertEquals(403, denied.statusCode)
+            assertEquals(List(3) { "/api/cart/items/saved-for-later" }, paths)
+            assertEquals(List(3) {
+                buildJsonObject {
+                    put("itemIds", buildJsonArray { ids.forEach { add(it) } })
+                    put("savedForLater", true)
+                }
+            }, batches)
         } finally {
             client.close()
             server.stop(0)

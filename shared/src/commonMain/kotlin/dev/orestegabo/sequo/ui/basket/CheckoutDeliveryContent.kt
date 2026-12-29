@@ -1,5 +1,10 @@
 package dev.orestegabo.sequo.ui.basket
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -50,15 +55,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
@@ -77,6 +89,9 @@ import dev.orestegabo.sequo.ui.components.SequoCard
 import org.jetbrains.compose.resources.StringResource
 import sequo.shared.generated.resources.*
 
+private const val DestinationTransitionMillis = 220
+private enum class CheckoutDestination { Home, Relay, Friend }
+
 @Composable
 internal fun CheckoutDeliveryContent(
     addresses: List<SavedDeliveryAddress>?,
@@ -94,8 +109,8 @@ internal fun CheckoutDeliveryContent(
     selectedModeId: String?,
     deliveryModeChanged: Boolean,
     activeLines: List<CartLine>,
+    relayRestrictions: Map<String, String>,
     splitPending: Boolean,
-    splitFailed: Boolean,
     enabled: Boolean,
     onFulfillmentChanged: (Boolean) -> Unit,
     onFriendSelected: () -> Unit,
@@ -103,7 +118,7 @@ internal fun CheckoutDeliveryContent(
     onRelaySelected: (String) -> Unit,
     onModeSelected: (String) -> Unit,
     onReviewCart: () -> Unit,
-    onSplitForPickup: () -> Unit,
+    onSaveForLater: (List<String>) -> Unit,
     onSplitForHomeDelivery: () -> Unit,
     saveAddress: suspend (String?, DeliveryAddressInput) -> SavedDeliveryAddress,
     onAddressSaved: (SavedDeliveryAddress) -> Unit,
@@ -111,7 +126,7 @@ internal fun CheckoutDeliveryContent(
     onAddressEditRequestHandled: () -> Unit,
     destinationIssue: @Composable () -> Unit = {},
 ) {
-    val restrictedLines = if (relayPickup) activeLines.filter { it.available && it.relayRestriction != null } else emptyList()
+    val restrictedLines = if (relayPickup) activeLines.filter { it.available && it.id in relayRestrictions } else emptyList()
     val unavailableLines = if (relayPickup) activeLines.filterNot { it.available } else emptyList()
     val showRelayEligibility = restrictedLines.isNotEmpty() || unavailableLines.isNotEmpty()
     CheckoutFulfillmentPicker(
@@ -122,79 +137,90 @@ internal fun CheckoutDeliveryContent(
         onFriendSelected = onFriendSelected,
     )
 
-    if (friendDelivery) {
-        friendDestination()
-    } else if (relayPickup) {
-        if (showRelayEligibility) {
-            CheckoutRelayEligibility(
-                eligibleQuantity = activeLines.filter { it.available && it.relayRestriction == null }.sumOf { it.quantity },
-                restrictedLines = restrictedLines,
-                unavailableLines = unavailableLines,
-                splitPending = splitPending,
-                splitFailed = splitFailed,
-                enabled = enabled,
-                onSplitForPickup = onSplitForPickup,
-                onSplitForHomeDelivery = onSplitForHomeDelivery,
-                onChooseHomeDelivery = { onFulfillmentChanged(false) },
-            )
-        } else if (!relaysFailed && (relayPoints == null || relayPoints.isNotEmpty())) {
-            var showAllRelays by remember { mutableStateOf(false) }
-            val selectedRelay = relayPoints?.firstOrNull { it.id == relayPointId }
-            CheckoutDeliveryPanel(
-                title = appText(Res.string.basket_delivery_relay),
-                headerAction = {
-                    if (selectedRelay != null && relayPoints.orEmpty().size > 1) {
-                        DeliveryDestinationToggle(showAllRelays, enabled) { showAllRelays = !showAllRelays }
-                    }
-                },
-            ) {
-                when {
-                    relayPoints == null -> CheckoutDeliveryDetail(appText(Res.string.cart_loading))
-                    else -> Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (relayPoints.none { it.id == relayPointId }) {
-                            CheckoutDeliveryDetail(appText(Res.string.cart_choose_relay))
+    val destination = when {
+        friendDelivery -> CheckoutDestination.Friend
+        relayPickup -> CheckoutDestination.Relay
+        else -> CheckoutDestination.Home
+    }
+    AnimatedCheckoutDestination(destination) {
+        if (friendDelivery) {
+            friendDestination()
+        } else if (relayPickup) {
+            if (showRelayEligibility) {
+                CheckoutRelayEligibility(
+                    eligibleQuantity = activeLines.filter { it.available && it.id !in relayRestrictions }.sumOf { it.quantity },
+                    restrictedLines = restrictedLines,
+                    relayRestrictions = relayRestrictions,
+                    unavailableLines = unavailableLines,
+                    splitPending = splitPending,
+                    enabled = enabled,
+                    onSaveForLater = onSaveForLater,
+                    onSplitForHomeDelivery = onSplitForHomeDelivery,
+                    onChooseHomeDelivery = { onFulfillmentChanged(false) },
+                )
+            } else if (!relaysFailed && (relayPoints == null || relayPoints.isNotEmpty())) {
+                var showAllRelays by remember { mutableStateOf(false) }
+                val selectedRelay = relayPoints?.firstOrNull { it.id == relayPointId }
+                CheckoutDeliveryPanel(
+                    title = appText(Res.string.basket_delivery_relay),
+                    headerAction = {
+                        if (selectedRelay != null && relayPoints.orEmpty().size > 1) {
+                            DeliveryDestinationToggle(showAllRelays, enabled) { showAllRelays = !showAllRelays }
                         }
-                        val shownRelays = if (!showAllRelays && selectedRelay != null) listOf(selectedRelay) else relayPoints
-                        for (relay in shownRelays) {
-                            CheckoutDeliveryChoice(
-                                title = relay.name,
-                                detail = listOfNotNull(relay.neighborhood, relay.city, relay.landmark)
-                                    .filter { it.isNotBlank() }.joinToString(", "),
-                                selected = relay.id == relayPointId,
-                                enabled = enabled,
-                                onClick = {
-                                    onRelaySelected(relay.id)
-                                    showAllRelays = false
-                                },
-                            )
+                    },
+                ) {
+                    when {
+                        relayPoints == null -> CheckoutDeliveryDetail(appText(Res.string.cart_loading))
+                        else -> Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (relayPoints.none { it.id == relayPointId }) {
+                                CheckoutDeliveryDetail(appText(Res.string.cart_choose_relay))
+                            }
+                            val shownRelays = if (!showAllRelays && selectedRelay != null) listOf(selectedRelay) else relayPoints
+                            for (relay in shownRelays) {
+                                CheckoutDeliveryChoice(
+                                    title = relay.name,
+                                    detail = listOfNotNull(relay.neighborhood, relay.city, relay.landmark)
+                                        .filter { it.isNotBlank() }.joinToString(", "),
+                                    selected = relay.id == relayPointId,
+                                    enabled = enabled,
+                                    onClick = {
+                                        onRelaySelected(relay.id)
+                                        showAllRelays = false
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
+        } else {
+            CheckoutHomeAddress(
+                addresses = addresses,
+                addressesFailed = addressesFailed,
+                addressId = addressId,
+                enabled = enabled,
+                editAddressRequested = editAddressRequested,
+                onAddressEditRequestHandled = onAddressEditRequestHandled,
+                destinationIssue = destinationIssue,
+                onAddressSelected = onAddressSelected,
+                saveAddress = saveAddress,
+                onAddressSaved = onAddressSaved,
+            )
         }
-    } else {
-        CheckoutHomeAddress(
-            addresses = addresses,
-            addressesFailed = addressesFailed,
-            addressId = addressId,
-            enabled = enabled,
-            editAddressRequested = editAddressRequested,
-            onAddressEditRequestHandled = onAddressEditRequestHandled,
-            destinationIssue = destinationIssue,
-            onAddressSelected = onAddressSelected,
-            saveAddress = saveAddress,
-            onAddressSaved = onAddressSaved,
-        )
-    }
 
-    if (relayPickup || friendDelivery) destinationIssue()
+        if (relayPickup || friendDelivery) destinationIssue()
+    }
 
     if (blockedArticles.isNotEmpty()) {
         CheckoutDeliveryPanel(appText(Res.string.checkout_delivery_blocked_items)) {
             for (item in blockedArticles) {
                 val reason = appText(checkoutBlockReason(item.reason))
                 val line = activeLines.firstOrNull { it.id == item.cartItemId }
-                if (line != null) CheckoutRestrictedItem(line, reason)
+                if (line != null) CheckoutRestrictedItem(
+                    line, reason,
+                    onSaveForLater = if (relayPickup) ({ onSaveForLater(listOf(line.id)) }) else null,
+                    enabled = enabled && !splitPending,
+                )
                 else CheckoutRestrictedItem(item.productName, reason)
             }
             TextButton(onClick = onReviewCart, enabled = enabled) {
@@ -255,6 +281,28 @@ internal fun CheckoutDeliveryContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AnimatedCheckoutDestination(destination: CheckoutDestination, content: @Composable () -> Unit) {
+    var previousDestination by remember { mutableStateOf(destination) }
+    val opacity = remember { Animatable(1f) }
+
+    LaunchedEffect(destination) {
+        if (previousDestination == destination) return@LaunchedEffect
+        previousDestination = destination
+        opacity.snapTo(0.55f)
+        opacity.animateTo(1f, tween(DestinationTransitionMillis))
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .animateContentSize(tween(DestinationTransitionMillis))
+            .graphicsLayer { alpha = opacity.value },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        content()
     }
 }
 
@@ -367,11 +415,11 @@ private fun formatDeliveryDuration(minutes: Int, day: String): String = buildLis
 private fun CheckoutRelayEligibility(
     eligibleQuantity: Int,
     restrictedLines: List<CartLine>,
+    relayRestrictions: Map<String, String>,
     unavailableLines: List<CartLine>,
     splitPending: Boolean,
-    splitFailed: Boolean,
     enabled: Boolean,
-    onSplitForPickup: () -> Unit,
+    onSaveForLater: (List<String>) -> Unit,
     onSplitForHomeDelivery: () -> Unit,
     onChooseHomeDelivery: () -> Unit,
 ) {
@@ -408,25 +456,37 @@ private fun CheckoutRelayEligibility(
                     fontWeight = FontWeight.SemiBold,
                 )
                 for (line in restrictedLines) {
-                    CheckoutRestrictedItem(line, appText(checkoutBlockReason(line.relayRestriction)))
+                    CheckoutRestrictedItem(
+                        line,
+                        appText(checkoutBlockReason(relayRestrictions[line.id])),
+                        onSaveForLater = { onSaveForLater(listOf(line.id)) },
+                        enabled = enabled && !splitPending,
+                    )
+                }
+            }
+        }
+
+        if (unavailableLines.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = appText(Res.string.cart_relay_unavailable_title),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.error,
+                )
+                for (line in unavailableLines) {
+                    CheckoutRestrictedItem(
+                        line,
+                        line.unavailabilityCode?.let { appText(checkoutBlockReason(it)) } ?: line.unavailableReason,
+                        onSaveForLater = { onSaveForLater(listOf(line.id)) },
+                        enabled = enabled && !splitPending,
+                    )
                 }
             }
         }
 
         when {
-            unavailableLines.isNotEmpty() -> {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = appText(Res.string.cart_relay_unavailable_title),
-                        modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.error,
-                    )
-                    for (line in unavailableLines) CheckoutRestrictedItem(line)
-                    CheckoutDeliveryDetail(appText(Res.string.cart_review_unavailable), error = true)
-                }
-            }
-            eligibleQuantity == 0 -> {
+            eligibleQuantity == 0 && unavailableLines.isEmpty() -> {
                 CheckoutDeliveryDetail(appText(Res.string.cart_relay_no_eligible))
                 OutlinedButton(
                     onClick = onChooseHomeDelivery,
@@ -437,17 +497,20 @@ private fun CheckoutRelayEligibility(
                     Text(appText(Res.string.basket_delivery_home))
                 }
             }
-            else -> {
+            eligibleQuantity > 0 -> {
                 CheckoutDeliveryDetail(appText(Res.string.cart_relay_split_detail))
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val blockedIds = (restrictedLines + unavailableLines).map { it.id }
+                if (blockedIds.size > 1) {
                     Button(
-                        onClick = onSplitForPickup,
+                        onClick = { onSaveForLater(blockedIds) },
                         enabled = enabled && !splitPending,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = shape,
                     ) {
                         Text(appText(Res.string.cart_relay_split_pickup))
                     }
+                }
+                if (unavailableLines.isEmpty()) {
                     OutlinedButton(
                         onClick = onSplitForHomeDelivery,
                         enabled = enabled && !splitPending,
@@ -471,32 +534,45 @@ private fun CheckoutRelayEligibility(
                 )
             }
         }
-        if (splitFailed) {
-            CheckoutDeliveryDetail(
-                appText(Res.string.cart_relay_split_failed),
-                error = true,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
     }
 }
 
 @Composable
-private fun CheckoutRestrictedItem(line: CartLine, reason: String? = null) {
+private fun CheckoutRestrictedItem(
+    line: CartLine,
+    reason: String? = null,
+    onSaveForLater: (() -> Unit)? = null,
+    enabled: Boolean = true,
+) {
     val options = selectedProductOptionLabels(line.product.customizations, line.selections).joinToString()
     val detail = listOfNotNull(options.takeIf(String::isNotBlank), reason).joinToString(" · ")
     val name = if (line.quantity > 1) "${line.quantity} × ${line.product.name}" else line.product.name
-    CheckoutRestrictedItem(name, detail)
+    CheckoutRestrictedItem(name, detail, onSaveForLater, enabled)
 }
 
 @Composable
-private fun CheckoutRestrictedItem(name: String, detail: String) {
+private fun CheckoutRestrictedItem(
+    name: String,
+    detail: String,
+    onSaveForLater: (() -> Unit)? = null,
+    enabled: Boolean = true,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
         Icon(Icons.Outlined.ShoppingBag, null, Modifier.size(17.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
             if (detail.isNotBlank()) CheckoutDeliveryDetail(detail)
+            if (onSaveForLater != null) {
+                val saveLabel = appText(Res.string.cart_relay_save_product).replace("%1\$s", name)
+                TextButton(
+                    onClick = onSaveForLater,
+                    enabled = enabled,
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = saveLabel },
+                ) {
+                    Text(appText(Res.string.cart_save_for_later))
+                }
+            }
         }
     }
 }
@@ -564,6 +640,21 @@ private fun CheckoutFulfillmentPicker(
     onFriendSelected: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val indicatorProgress by animateFloatAsState(
+        targetValue = if (relayPickup) 1f else 0f,
+        animationSpec = tween(DestinationTransitionMillis),
+        label = "Delivery selection position",
+    )
+    val indicatorColor by animateColorAsState(
+        targetValue = when {
+            friendDelivery -> Color.Transparent
+            enabled -> colors.primary
+            else -> colors.primary.copy(alpha = 0.56f)
+        },
+        animationSpec = tween(150),
+        label = "Delivery selection color",
+    )
+    val segmentGap = 4.dp
     Column(
         modifier = Modifier.fillMaxWidth().selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -576,8 +667,19 @@ private fun CheckoutFulfillmentPicker(
             border = BorderStroke(1.dp, colors.outlineVariant),
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(4.dp).height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Modifier.fillMaxWidth().padding(4.dp).height(IntrinsicSize.Min)
+                    .drawBehind {
+                        val gap = segmentGap.toPx()
+                        val segmentWidth = (size.width - gap).coerceAtLeast(0f) / 2f
+                        val progress = if (layoutDirection == LayoutDirection.Ltr) indicatorProgress else 1f - indicatorProgress
+                        drawRoundRect(
+                            color = indicatorColor,
+                            topLeft = Offset((segmentWidth + gap) * progress, 0f),
+                            size = Size(segmentWidth, size.height),
+                            cornerRadius = CornerRadius(size.height / 2f),
+                        )
+                    },
+                horizontalArrangement = Arrangement.spacedBy(segmentGap),
             ) {
                 CheckoutFulfillmentSegment(
                     title = appText(Res.string.basket_delivery_home),
@@ -634,19 +736,18 @@ private fun CheckoutFulfillmentSegment(
     modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val background = when {
-        !selected -> Color.Transparent
-        enabled -> colors.primary
-        else -> colors.primary.copy(alpha = 0.56f)
-    }
-    val foreground = when {
-        selected -> colors.onPrimary
-        enabled -> colors.onSurface
-        else -> colors.onSurface.copy(alpha = 0.38f)
-    }
+    val foreground by animateColorAsState(
+        targetValue = when {
+            selected -> colors.onPrimary
+            enabled -> colors.onSurface
+            else -> colors.onSurface.copy(alpha = 0.38f)
+        },
+        animationSpec = tween(150),
+        label = "Delivery option text color",
+    )
     Box(
         modifier = modifier.heightIn(min = SequoDesign.ControlHeight)
-            .clip(CircleShape).background(background)
+            .clip(CircleShape)
             .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,

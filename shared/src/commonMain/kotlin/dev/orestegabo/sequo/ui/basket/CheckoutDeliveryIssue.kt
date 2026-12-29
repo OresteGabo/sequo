@@ -47,7 +47,7 @@ internal enum class CheckoutDeliveryIssue(
     RecipientOutsideCoverage(Res.string.checkout_quote_outside_zone_title, Res.string.checkout_quote_recipient_outside_zone, DeliveryRecovery.SwitchDestination),
     AddressesUnavailable(Res.string.checkout_quote_addresses_unavailable, Res.string.checkout_quote_reload_details, DeliveryRecovery.ReloadAddresses),
     RelaysUnavailable(Res.string.checkout_quote_relays_unavailable, Res.string.checkout_quote_reload_details, DeliveryRecovery.ReloadRelays),
-    NoRelays(Res.string.checkout_quote_no_relays_title, Res.string.cart_relay_unavailable, DeliveryRecovery.SwitchDestination),
+    NoRelays(Res.string.checkout_quote_no_relays_title, Res.string.cart_relay_unavailable, DeliveryRecovery.ReloadRelays),
     QuoteUnavailable(Res.string.checkout_quote_unavailable_title, Res.string.cart_quote_failed, DeliveryRecovery.RefreshQuote),
 }
 

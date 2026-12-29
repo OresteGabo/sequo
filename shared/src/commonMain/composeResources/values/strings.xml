@@ -534,7 +534,7 @@
     <string name="orders_on_way">Picked up · delivery in progress</string>
     <string name="orders_delivery_problem">Delivery issue · operations notified</string>
     <string name="cart_relay_title">Delivery destination</string>
-    <string name="cart_relay_unavailable">You can still try delivery to an address in Togo.</string>
+    <string name="cart_relay_unavailable">Check again for pickup points, or choose home delivery to an address in Togo.</string>
     <string name="cart_relay_eligibility_title">Relay pickup options</string>
     <string name="cart_relay_eligible_one">1 item can go to a relay point</string>
     <string name="cart_relay_eligible_count">%1$d items can go to a relay point</string>
@@ -544,12 +544,12 @@
     <string name="cart_relay_reason_perishable">Perishable items need home delivery.</string>
     <string name="cart_relay_reason_sensitive">This item needs home delivery for handling.</string>
     <string name="cart_relay_reason_other">Home delivery required.</string>
-    <string name="cart_relay_split_detail">The other items will move to Saved for later for a separate order.</string>
+    <string name="cart_relay_split_detail">Save the blocked items for a separate order, then choose a pickup point for the rest.</string>
     <string name="cart_relay_no_eligible">Choose Home delivery to order these items together.</string>
-    <string name="cart_relay_split_pickup">Pick up eligible items first</string>
+    <string name="cart_relay_split_pickup">Save blocked items and continue</string>
     <string name="cart_relay_split_home">Deliver home-only items first</string>
     <string name="cart_relay_split_failed">Couldn’t update the split. Try again.</string>
-    <string name="cart_relay_split_saved">The other items are in Saved for later. Move them back when you’re ready for the second order.</string>
+    <string name="cart_relay_split_saved">Items moved to Saved for later. Return to your cart when you’re ready to order them separately.</string>
     <string name="cart_relay_split_undo">Undo split</string>
     <string name="delivery_pin_show">Show delivery PIN</string>
     <string name="delivery_pin_hide">Hide delivery PIN</string>
@@ -959,4 +959,6 @@
     <string name="checkout_delivery_required_express_unavailable">These items need express delivery, which is unavailable at this destination.</string>
     <string name="checkout_delivery_negotiated_price_unavailable">The negotiated price is unavailable. Review the offer again.</string>
     <string name="catalog_product_pack_quantity">Pack of {count}</string>
+    <string name="cart_relay_save_product">Save %1$s for later</string>
+    <string name="cart_relay_split_individual">Save the blocked items one at a time using Save for later next to each item.</string>
 </resources>

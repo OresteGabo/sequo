@@ -534,7 +534,7 @@
     <string name="orders_on_way">Colis enlevé · livraison en cours</string>
     <string name="orders_delivery_problem">Incident de livraison · exploitation informée</string>
     <string name="cart_relay_title">Destination de livraison</string>
-    <string name="cart_relay_unavailable">Vous pouvez essayer la livraison à une adresse au Togo.</string>
+    <string name="cart_relay_unavailable">Vérifiez à nouveau les points relais, ou choisissez une livraison à domicile au Togo.</string>
     <string name="cart_relay_eligibility_title">Options de retrait en point relais</string>
     <string name="cart_relay_eligible_one">1 article peut être retiré en point relais</string>
     <string name="cart_relay_eligible_count">%1$d articles peuvent être retirés en point relais</string>
@@ -544,12 +544,12 @@
     <string name="cart_relay_reason_perishable">Les produits périssables sont livrés à domicile.</string>
     <string name="cart_relay_reason_sensitive">Cet article exige une livraison à domicile pour sa manutention.</string>
     <string name="cart_relay_reason_other">Livraison à domicile requise.</string>
-    <string name="cart_relay_split_detail">Les autres articles seront mis de côté pour une commande séparée.</string>
+    <string name="cart_relay_split_detail">Mettez de côté les articles bloqués pour une commande séparée, puis choisissez un point relais pour les autres.</string>
     <string name="cart_relay_no_eligible">Choisissez la livraison à domicile pour commander ces articles ensemble.</string>
-    <string name="cart_relay_split_pickup">Retirer d’abord les articles éligibles</string>
+    <string name="cart_relay_split_pickup">Mettre de côté et continuer</string>
     <string name="cart_relay_split_home">Livrer d’abord les articles réservés au domicile</string>
     <string name="cart_relay_split_failed">Impossible de modifier la séparation. Réessayez.</string>
-    <string name="cart_relay_split_saved">Les autres articles sont mis de côté. Remettez-les dans le panier pour passer la deuxième commande.</string>
+    <string name="cart_relay_split_saved">Les articles ont été mis de côté. Revenez au panier pour les commander séparément.</string>
     <string name="cart_relay_split_undo">Annuler la séparation</string>
     <string name="delivery_pin_show">Afficher le code PIN de livraison</string>
     <string name="delivery_pin_hide">Masquer le code PIN de livraison</string>
@@ -959,4 +959,6 @@
     <string name="checkout_delivery_required_express_unavailable">Ces articles nécessitent une livraison express, indisponible à cette destination.</string>
     <string name="checkout_delivery_negotiated_price_unavailable">Le prix négocié est indisponible. Consultez à nouveau l’offre.</string>
     <string name="catalog_product_pack_quantity">Lot de {count}</string>
+    <string name="cart_relay_save_product">Mettre %1$s de côté</string>
+    <string name="cart_relay_split_individual">Mettez les articles bloqués de côté un par un avec le bouton situé sous chaque article.</string>
 </resources>
