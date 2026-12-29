@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recipient_delivery_requests">Demandes de livraison</string>
+    <string name="recipient_delivery_request">Une livraison pour vous</string>
+    <string name="recipient_delivery_share_id">Communiquez cet identifiant Sequo à un proche pour qu’il puisse vous envoyer une demande de livraison.</string>
+    <string name="recipient_delivery_copy">Copier mon identifiant Sequo</string>
+    <string name="recipient_delivery_copied">Identifiant Sequo copié</string>
+    <string name="recipient_delivery_empty">Vous n’avez aucune demande de livraison en attente.</string>
+    <string name="recipient_delivery_sender">Un client Sequo</string>
+    <string name="recipient_delivery_consent">Le livreur affecté pourra utiliser votre repère, votre numéro et vos indications pour cette livraison. La personne qui a passé la commande reçoit votre réponse et le devis.</string>
+    <string name="recipient_delivery_saved">Utiliser une adresse enregistrée</string>
+    <string name="recipient_delivery_phone">Numéro que le livreur peut appeler</string>
+    <string name="recipient_delivery_area">Quartier</string>
+    <string name="recipient_delivery_landmark">Point de repère à proximité</string>
+    <string name="recipient_delivery_directions">Indications pour le livreur (facultatif)</string>
+    <string name="recipient_delivery_required">Indiquez votre nom, un numéro togolais, la ville, le quartier, un point de repère et un repère sur la carte.</string>
+    <string name="recipient_delivery_share">Partager pour cette livraison</string>
+    <string name="recipient_delivery_decline">Refuser la demande</string>
+    <string name="recipient_delivery_later">Répondre plus tard</string>
+    <string name="recipient_delivery_unavailable">Cette demande de livraison est indisponible.</string>
+    <string name="recipient_delivery_send_error">Impossible d’envoyer votre réponse. Vérifiez vos informations et réessayez.</string>
+    <string name="recipient_delivery_notice_title">Vous avez reçu une demande de livraison</string>
+    <string name="recipient_delivery_notice_detail">Ouvrez vos demandes de livraison pour répondre.</string>
+</resources>

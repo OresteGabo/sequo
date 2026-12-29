@@ -29,6 +29,7 @@ internal fun LiveCustomerNotificationsContent(
     accountId: String, accessToken: suspend () -> String?,
     onUnreadCountChanged: (Int) -> Unit, onSignInRequested: () -> Unit, onOpenOrders: () -> Unit,
     onOpenBargaining: suspend (BargainingThread) -> Unit,
+    deliveryRequests: RecipientDeliveryRequests? = null,
 ) {
     val latestAccount by rememberUpdatedState(accountId)
     val latestToken by rememberUpdatedState(accessToken)
@@ -89,6 +90,7 @@ internal fun LiveCustomerNotificationsContent(
     }
     LaunchedEffect(client) { run() }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        RecipientDeliveryInboxEntry(deliveryRequests)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -118,10 +120,17 @@ internal fun LiveCustomerNotificationsContent(
         rows.filter { (it.archivedAt != null) == archived }.forEach { message ->
             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .3f))) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val notice = message.bargainingAlert?.localizedNotice(language) ?: message.merchantResponseAlert()?.localizedNotice(language)
+                    val deliveryNotice = message.appFamily == "SEQUO_CUSTOMER" &&
+                        message.eventType == "DELIVERY_REQUEST_RECEIVED" && message.actionUrl == "sequo://delivery-requests"
+                    val notice = if (deliveryNotice) {
+                        appText(Res.string.recipient_delivery_notice_title) to appText(Res.string.recipient_delivery_notice_detail)
+                    } else message.bargainingAlert?.localizedNotice(language) ?: message.merchantResponseAlert()?.localizedNotice(language)
                     Text(notice?.first ?: message.title, style = MaterialTheme.typography.titleSmall,
                         fontWeight = if (message.readAt == null) FontWeight.Bold else FontWeight.Medium)
                     Text(notice?.second ?: message.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (deliveryNotice && deliveryRequests != null && !archived) {
+                        TextButton(onClick = deliveryRequests::openInbox) { Text(appText(Res.string.recipient_delivery_requests)) }
+                    }
                     if (message.bargainingThreadId() != null) {
                         TextButton(enabled = !openingBargaining && !loading, onClick = { openBargaining(message) }) {
                             Text(text.openBargaining)

@@ -1,0 +1,9 @@
+<resources>
+    <string name="checkout_payment_kkiapay_title">Paiement mobile avec KKiaPay</string>
+    <string name="checkout_payment_sandbox_flow">Sandbox · Utilisez un numéro de test KKiaPay. Aucun débit réel. De retour dans Sequo, vérifiez le paiement dans Commandes.</string>
+    <string name="checkout_payment_live_flow">Choisissez Mixx by Yas ou Moov Flooz dans KKiaPay. De retour dans Sequo, vérifiez la confirmation du paiement dans Commandes.</string>
+    <string name="checkout_payment_sandbox_unavailable">Le Sandbox KKiaPay est temporairement indisponible pour ce panier de test.</string>
+    <string name="checkout_payment_sandbox_needs_test_basket">KKiaPay est en mode Sandbox. Utilisez les produits de test pour essayer le paiement.</string>
+    <string name="checkout_payment_check_availability">Vérifier la disponibilité du paiement</string>
+    <string name="checkout_payment_sandbox_badge">Sandbox · Aucun débit</string>
+</resources>

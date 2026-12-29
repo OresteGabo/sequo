@@ -69,6 +69,7 @@ import dev.orestegabo.sequo.core.bargaining.BargainingRepository
 import dev.orestegabo.sequo.core.bargaining.BargainingThread
 import dev.orestegabo.sequo.core.bargaining.NetworkBargainingRepository
 import dev.orestegabo.sequo.core.catalog.CartApiClient
+import dev.orestegabo.sequo.core.catalog.FriendDeliveryClient
 import dev.orestegabo.sequo.core.catalog.CartLine
 import dev.orestegabo.sequo.core.catalog.productPurchaseProblem
 import dev.orestegabo.sequo.core.catalog.CustomerReferralClaim
@@ -110,6 +111,9 @@ internal fun SequoShell(
     }
     DisposableEffect(bargainingRepository) { onDispose { bargainingRepository?.close() } }
     val cartOwner = currentUser?.id?.takeUnless { isGuest }
+    val friendDeliveryClient = remember(cartOwner) { FriendDeliveryClient() }
+    DisposableEffect(friendDeliveryClient) { onDispose(friendDeliveryClient::close) }
+    val recipientDeliveryRequests = rememberRecipientDeliveryRequests(cartOwner, cartAccessToken)
     val latestCartOwner by rememberUpdatedState(cartOwner)
     var cart by remember(currentUser?.id, isGuest) { mutableStateOf<CartSnapshot?>(null) }
     var cartOperations by remember(currentUser?.id, isGuest) { mutableStateOf(0) }
@@ -356,6 +360,8 @@ internal fun SequoShell(
         !searchVisible && !favoritesVisible && activeShoppingNeed == null && !productOpen
     var cartStep by remember(cartOwner, cartPageVisible) { mutableStateOf(CheckoutStep.Cart) }
     var compactCartProgress by remember(cartOwner, cartPageVisible) { mutableStateOf(false) }
+    var checkoutBackRequest by remember(cartOwner, cartPageVisible) { mutableIntStateOf(0) }
+    val activeCheckoutStep = cartStep.takeIf { cartPageVisible && it != CheckoutStep.Cart }
     fun canClearCartNow() = cartPageVisible && cartOwner != null && latestCartOwner == cartOwner &&
         cartStep == CheckoutStep.Cart && cart?.items?.isNotEmpty() == true && !cartFailed &&
         cartOperations == 0 && cartLineOperations.isEmpty() && cartSubmissions == 0
@@ -483,6 +489,14 @@ internal fun SequoShell(
     }
     val uriHandler = LocalUriHandler.current
 
+    RecipientDeliveryRequestDialogs(
+        requests = recipientDeliveryRequests,
+        initialRecipientName = currentUser?.backendDisplayName ?: currentUser?.name.orEmpty(),
+        loadSavedAddresses = loadSavedAddresses,
+        promptAllowed = !cartPageVisible && currentDestination != SequoSection.Orders &&
+            !adminLoginRequestsOpen && !productOpen && !drawerState.isOpen && !searchVisible,
+    )
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -557,8 +571,10 @@ internal fun SequoShell(
                     fallbackProductTitle = cartLineToRechoose?.product?.name,
                     showBackButton = favoritesVisible || marketPageOpen || activeShoppingNeed != null ||
                         (notificationBackDestination != null && currentDestination == SequoSection.Notifications),
-                    onBackClick = ::handleBack,
+                    onBackClick = { if (activeCheckoutStep != null) checkoutBackRequest++ else handleBack() },
                     cartPageVisible = cartPageVisible,
+                    checkoutStep = activeCheckoutStep,
+                    checkoutBackEnabled = cartSubmissions == 0,
                     compactCheckoutStep = cartStep.takeIf { cartPageVisible && compactCartProgress },
                     cartItemCount = cart?.totalItems?.takeIf { cartStep == CheckoutStep.Cart },
                     onClearCart = if (canClearCart) {
@@ -629,13 +645,17 @@ internal fun SequoShell(
                                 },
                                 loadAddresses = loadSavedAddresses,
                                 saveAddress = { id, address -> cartClient.saveAddress(checkNotNull(cartAccessToken()), id, address) },
-                                loadQuote = { addressId, relayPointId, mode, usePoints ->
+                                loadFriendRequests = { friendDeliveryClient.outgoing(checkNotNull(cartAccessToken())) },
+                                createFriendRequest = { sequoId -> friendDeliveryClient.create(checkNotNull(cartAccessToken()), sequoId) },
+                                cancelFriendRequest = { id -> friendDeliveryClient.cancel(checkNotNull(cartAccessToken()), id) },
+                                loadQuote = { addressId, relayPointId, mode, usePoints, deliveryRequestId ->
                                     cartClient.quote(
                                         token = checkNotNull(cartAccessToken()),
                                         addressId = addressId,
                                         relayPointId = relayPointId,
                                         deliveryMode = mode,
                                         redeemLoyaltyPoints = usePoints,
+                                        deliveryRequestId = deliveryRequestId,
                                     )
                                 },
                                 loadLoyalty = { cartClient.loyalty(checkNotNull(cartAccessToken())) },
@@ -683,6 +703,7 @@ internal fun SequoShell(
                                     compactCartProgress = compact
                                 },
                                 allowSystemBack = !drawerState.isOpen && drawerState.targetValue != DrawerValue.Open,
+                                checkoutBackRequest = checkoutBackRequest,
                                 modifier = cartModifier,
                             )
                         }
@@ -732,6 +753,7 @@ internal fun SequoShell(
                         ) else LiveCustomerNotificationsContent(
                             accountId = currentUser.id,
                             accessToken = cartAccessToken,
+                            deliveryRequests = recipientDeliveryRequests,
                             onUnreadCountChanged = { notificationUnreadCount = it },
                             onSignInRequested = onSignInRequested,
                             onOpenOrders = { navigateTo(SequoSection.Orders) },

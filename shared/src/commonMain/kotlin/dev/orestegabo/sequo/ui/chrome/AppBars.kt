@@ -67,6 +67,8 @@ internal fun SequoTopAppBar(
     showBackButton: Boolean = false,
     onBackClick: () -> Unit = {},
     cartPageVisible: Boolean = false,
+    checkoutStep: CheckoutStep? = null,
+    checkoutBackEnabled: Boolean = true,
     compactCheckoutStep: CheckoutStep? = null,
     cartItemCount: Int? = null,
     onClearCart: (() -> Unit)? = null,
@@ -74,20 +76,28 @@ internal fun SequoTopAppBar(
 ) {
     val productTitle = productListing?.product?.name ?: fallbackProductTitle
     val productMode = productTitle != null
-    val backMode = productMode || showBackButton
+    val backMode = productMode || showBackButton || checkoutStep != null
     val home = currentDestination == SequoSection.Home && !backMode &&
         sectionTitle == null && sectionSubtitle == null
+    val verticalPadding = when {
+        home -> 4.dp
+        checkoutStep != null -> 6.dp
+        else -> 10.dp
+    }
 
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (home) 4.dp else 10.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (home) 0.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (home || checkoutStep != null) 0.dp else 4.dp),
     ) {
-        IconButton(onClick = if (backMode) onBackClick else onMenuClick) {
+        IconButton(
+            onClick = if (backMode) onBackClick else onMenuClick,
+            enabled = checkoutStep == null || checkoutBackEnabled,
+        ) {
             Icon(
                 imageVector = if (backMode) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.Menu,
                 contentDescription = appText(if (backMode) Res.string.cd_back else Res.string.cd_open_menu),
-                tint = if (productMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                tint = if (productMode) MaterialTheme.colorScheme.primary else LocalContentColor.current,
                 modifier = if (home) {
                     Modifier.size(36.dp)
                         .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
@@ -112,6 +122,7 @@ internal fun SequoTopAppBar(
                     when {
                         productTitle != null -> AnnotatedString(productTitle)
                         sectionTitle != null -> AnnotatedString(sectionTitle)
+                        checkoutStep != null -> AnnotatedString(appText(Res.string.checkout_header_title))
                         cartPageVisible && cartItemCount != null -> cartAppBarTitle(cartItemCount)
                         else -> AnnotatedString(currentDestination.appBarTitle())
                     },
@@ -120,7 +131,12 @@ internal fun SequoTopAppBar(
                     maxLines = if (cartPageVisible) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitle = if (productMode) productListing?.shop?.name else sectionSubtitle ?: currentDestination.appBarSubtitle()
+                val subtitle = when {
+                    checkoutStep == CheckoutStep.Delivery -> appText(Res.string.checkout_header_delivery)
+                    checkoutStep == CheckoutStep.Payment -> appText(Res.string.cart_step_payment)
+                    productMode -> productListing?.shop?.name
+                    else -> sectionSubtitle ?: currentDestination.appBarSubtitle()
+                }
                 if (cartPageVisible) {
                     Crossfade(compactCheckoutStep, animationSpec = tween(150), label = "Checkout progress") { step ->
                         if (step != null) {

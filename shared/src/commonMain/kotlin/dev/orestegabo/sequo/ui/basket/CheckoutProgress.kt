@@ -15,10 +15,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.ColorScheme
@@ -41,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.feature.settings.appText
 import sequo.shared.generated.resources.Res
 import sequo.shared.generated.resources.basket_delivery
@@ -81,9 +81,10 @@ internal fun CheckoutProgress(
         modifier = modifier.fillMaxWidth().clearAndSetSemantics {
             contentDescription = stepDescription
         },
-        shape = RoundedCornerShape(18.dp),
-        color = colors.surfaceContainerLow,
+        shape = SequoDesign.CardShape,
+        color = colors.surface,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+        shadowElevation = 2.dp,
     ) {
         Box(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
             Canvas(Modifier.fillMaxWidth().height(markerSize)) {
@@ -100,14 +101,15 @@ internal fun CheckoutProgress(
                     strokeWidth = 2.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
-                val filledSegments = currentStep.ordinal.coerceAtLeast(1)
-                drawLine(
-                    color = colors.primary,
-                    start = Offset(start, center.y),
-                    end = Offset(start + direction * spacing * filledSegments, center.y),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
+                if (currentStep != CheckoutStep.Cart) {
+                    drawLine(
+                        color = colors.primary,
+                        start = Offset(start, center.y),
+                        end = Offset(start + direction * spacing * currentStep.ordinal, center.y),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
             }
             Row(Modifier.fillMaxWidth()) {
                 steps.forEach { step ->
@@ -133,7 +135,7 @@ internal fun CheckoutProgress(
                                     imageVector = if (complete) Icons.Filled.Check else when (step) {
                                         CheckoutStep.Cart -> Icons.Outlined.ShoppingCart
                                         CheckoutStep.Delivery -> Icons.Outlined.LocalShipping
-                                        CheckoutStep.Payment -> Icons.Outlined.AccountBalanceWallet
+                                        CheckoutStep.Payment -> Icons.Outlined.CreditCard
                                     },
                                     contentDescription = null,
                                     modifier = Modifier.size(17.dp),
@@ -148,7 +150,7 @@ internal fun CheckoutProgress(
                         Text(
                             text = "${step.ordinal + 1}. ${labels[step.ordinal]}",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (current) colors.primary else colors.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )

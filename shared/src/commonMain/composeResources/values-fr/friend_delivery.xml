@@ -1,0 +1,23 @@
+<resources>
+    <string name="friend_delivery_title">Livrer à un proche</string>
+    <string name="friend_delivery_invite">Envoyez une demande avec son identifiant Sequo ou créez un lien privé à lui transmettre. Votre proche choisira le lieu de livraison.</string>
+    <string name="friend_delivery_id">Identifiant Sequo du destinataire</string>
+    <string name="friend_delivery_send">Envoyer la demande</string>
+    <string name="friend_delivery_create_link">Créer un lien privé</string>
+    <string name="friend_delivery_copy_link">Copier le lien à partager</string>
+    <string name="friend_delivery_link_copied">Lien copié. Envoyez-le au destinataire.</string>
+    <string name="friend_delivery_copy_failed">Le lien n’a pas pu être copié. Réessayez.</string>
+    <string name="friend_delivery_waiting">Votre proche doit encore indiquer où livrer. Vous pouvez revenir à votre panier plus tard.</string>
+    <string name="friend_delivery_checkout_waiting">Le destinataire doit confirmer le lieu avant le paiement.</string>
+    <string name="friend_delivery_ready">Le destinataire a confirmé le lieu. Choisissez un mode de livraison pour continuer.</string>
+    <string name="friend_delivery_declined">Le destinataire a refusé la demande. Vous pouvez choisir une autre destination.</string>
+    <string name="friend_delivery_expired">La demande a expiré. Vous pouvez en envoyer une nouvelle.</string>
+    <string name="friend_delivery_cancelled">Demande annulée.</string>
+    <string name="friend_delivery_cancel">Annuler la demande</string>
+    <string name="friend_delivery_failed">La demande n’a pas pu être mise à jour. Vérifiez l’identifiant Sequo ou actualisez, puis réessayez.</string>
+    <string name="friend_delivery_payment_destination">Lieu confirmé par le destinataire</string>
+    <string name="friend_delivery_open_map">Ouvrir une carte pour choisir un lieu</string>
+    <string name="friend_delivery_map_failed">La carte n’a pas pu s’ouvrir. Vous pouvez toujours saisir le point ci-dessous.</string>
+    <string name="friend_delivery_landmark_directions">Repère et indications (facultatif)</string>
+    <string name="friend_delivery_handoff_code">Si le livreur demande un code de remise, transmettez au destinataire le code affiché dans votre commande.</string>
+</resources>

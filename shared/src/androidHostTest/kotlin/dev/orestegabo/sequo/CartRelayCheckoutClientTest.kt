@@ -3,6 +3,7 @@ package dev.orestegabo.sequo
 import dev.orestegabo.sequo.core.catalog.CartApiClient
 import dev.orestegabo.sequo.core.catalog.CartItemBlock
 import dev.orestegabo.sequo.core.catalog.CartItemsBlocked
+import dev.orestegabo.sequo.core.catalog.DeliveryAddressOutsideZone
 import dev.orestegabo.sequo.core.catalog.DeliveryModeRequired
 import dev.orestegabo.sequo.core.catalog.DeliveryOptionUnavailable
 import dev.orestegabo.sequo.core.catalog.MerchantNotAcceptingOrders
@@ -67,6 +68,10 @@ class CartRelayCheckoutClientTest {
             responseBody = """{"code":"delivery_option_unavailable","message":"Choose another delivery option."}"""
             assertFailsWith<DeliveryOptionUnavailable> {
                 client.quote("customer-fixture", addressId = "address-1", deliveryMode = "DEFERRED")
+            }
+            responseBody = """{"code":"delivery_address_outside_zone","message":"This address is outside the delivery area."}"""
+            assertFailsWith<DeliveryAddressOutsideZone> {
+                client.quote("customer-fixture", addressId = "address-1")
             }
             responseBody = """{"code":"invalid_request","message":"Address unavailable."}"""
             val failure = assertFailsWith<SequoApiException> {

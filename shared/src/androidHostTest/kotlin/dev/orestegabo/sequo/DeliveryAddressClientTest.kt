@@ -3,7 +3,9 @@ package dev.orestegabo.sequo
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import dev.orestegabo.sequo.core.catalog.*
+import dev.orestegabo.sequo.core.platform.DeliveryCoordinates
 import dev.orestegabo.sequo.core.platform.deliveryPin
+import dev.orestegabo.sequo.core.platform.isInTogo
 import dev.orestegabo.sequo.core.network.createSequoHttpClient
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -15,8 +17,19 @@ class DeliveryAddressClientTest {
         assertEquals(6.178, point.latitude); assertEquals(1.237, point.longitude)
         assertEquals(point, deliveryPin("https://www.google.com/maps/search/?api=1&query=6.178%2C1.237"))
         assertEquals(point, deliveryPin("https://www.openstreetmap.org/?mlat=6.178&mlon=1.237"))
+        assertEquals(point, deliveryPin("6.178, 1.237"))
         for (link in listOf("https://evil.invalid/?ll=6.178,1.237", "https://maps.apple.com/?ll=100,1", "https://maps.apple.com/?ll=NaN,1", "https://maps.apple.com/?q=Tokoin", "https://maps.app.goo.gl/example", "https://www.google.com/maps/@6,1,12z")) assertNull(deliveryPin(link), link)
     }
+    @Test fun onlyTogoleseDeliveryPinsAreAccepted() {
+        val lome = assertNotNull(deliveryPin("https://maps.apple.com/?ll=6.178,1.237"))
+        val paris = assertNotNull(deliveryPin("https://maps.apple.com/?ll=48.8566,2.3522"))
+        assertTrue(lome.isInTogo())
+        assertTrue(DeliveryCoordinates(10.862, 0.207).isInTogo()) // Dapaong
+        assertFalse(paris.isInTogo())
+        assertFalse(DeliveryCoordinates(6.611, 0.469).isInTogo()) // Ho, Ghana
+        assertFalse(DeliveryCoordinates(6.562, 1.669).isInTogo()) // Athiémé, Benin
+    }
+
     @Test fun createAndEditAddressesSendCoordinatesAndRequiredKindAndRestoreDetails() = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val requests = mutableListOf<Pair<String, JsonObject>>()

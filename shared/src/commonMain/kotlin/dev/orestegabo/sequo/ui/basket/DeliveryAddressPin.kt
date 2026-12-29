@@ -26,9 +26,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -37,15 +43,17 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.feature.settings.appText
+import org.jetbrains.compose.resources.StringResource
 import sequo.shared.generated.resources.*
 
 @Composable
 internal fun DeliveryAddressPin(
     pin: String,
     hasCoordinates: Boolean,
+    pinOutsideTogo: Boolean,
     enabled: Boolean,
     locating: Boolean,
-    locationFailed: Boolean,
+    locationProblem: StringResource?,
     onPinChanged: (String) -> Unit,
     onLocate: () -> Unit,
     modifier: Modifier = Modifier,
@@ -54,6 +62,9 @@ internal fun DeliveryAddressPin(
     val shape = RoundedCornerShape(14.dp)
     val canEdit = enabled && !locating
     val invalidPin = pin.isNotBlank() && !hasCoordinates
+    val pinReady = hasCoordinates && !pinOutsideTogo
+    val uriHandler = LocalUriHandler.current
+    var mapFailed by remember { mutableStateOf(false) }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -88,9 +99,22 @@ internal fun DeliveryAddressPin(
                     Text(appText(if (locating) Res.string.cart_address_locating else Res.string.cart_address_current_location))
                 }
             }
-            if (locationFailed) {
+            TextButton(
+                enabled = canEdit,
+                onClick = {
+                    mapFailed = runCatching {
+                        uriHandler.openUri("https://www.openstreetmap.org/#map=14/6.175/1.23")
+                    }.isFailure
+                },
+            ) {
+                Text(appText(Res.string.friend_delivery_open_map))
+            }
+            if (mapFailed) {
+                Text(appText(Res.string.friend_delivery_map_failed), color = colors.error)
+            }
+            if (locationProblem != null) {
                 Text(
-                    appText(Res.string.cart_address_location_failed),
+                    appText(locationProblem),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -108,12 +132,17 @@ internal fun DeliveryAddressPin(
                         }
                     }
                 },
-                supportingText = if (hasCoordinates) null else {
+                supportingText = if (pinReady) null else {
                     {
-                        Text(appText(if (invalidPin) Res.string.cart_address_pin_invalid else Res.string.cart_address_pin_hint))
+                        val message = when {
+                            pinOutsideTogo -> Res.string.cart_address_pin_outside_togo
+                            invalidPin -> Res.string.cart_address_pin_invalid
+                            else -> Res.string.cart_address_pin_hint
+                        }
+                        Text(appText(message), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                 },
-                isError = invalidPin,
+                isError = invalidPin || pinOutsideTogo,
                 singleLine = true,
                 enabled = canEdit,
                 keyboardOptions = KeyboardOptions(
@@ -129,7 +158,7 @@ internal fun DeliveryAddressPin(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (hasCoordinates) {
+            if (pinReady) {
                 Row(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     verticalAlignment = Alignment.CenterVertically,

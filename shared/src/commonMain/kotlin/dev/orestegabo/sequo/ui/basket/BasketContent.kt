@@ -8,8 +8,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -47,16 +46,20 @@ import dev.orestegabo.sequo.core.catalog.CatalogSnapshot
 import dev.orestegabo.sequo.core.catalog.CheckoutProvider
 import dev.orestegabo.sequo.core.catalog.CheckoutSummary
 import dev.orestegabo.sequo.core.catalog.DeliveryAddressInput
+import dev.orestegabo.sequo.core.catalog.DeliveryAddressOutsideZone
 import dev.orestegabo.sequo.core.catalog.DeliveryModeRequired
 import dev.orestegabo.sequo.core.catalog.DeliveryModeRestriction
 import dev.orestegabo.sequo.core.catalog.DeliveryOptionUnavailable
+import dev.orestegabo.sequo.core.catalog.FriendDeliveryRequest
 import dev.orestegabo.sequo.core.catalog.LoyaltyBalance
 import dev.orestegabo.sequo.core.catalog.CartItemBlock
 import dev.orestegabo.sequo.core.catalog.CartItemsBlocked
 import dev.orestegabo.sequo.core.catalog.RelayDestination
 import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.core.network.SequoApiException
+import dev.orestegabo.sequo.core.platform.DeliveryCoordinates
 import dev.orestegabo.sequo.core.platform.PlatformBackHandler
+import dev.orestegabo.sequo.core.platform.isInTogo
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.design.SequoPanel
 import dev.orestegabo.sequo.feature.settings.appText
@@ -89,7 +92,10 @@ internal fun BasketContent(
     onSetAsideBatch: suspend (List<String>, Boolean) -> Unit,
     loadAddresses: suspend () -> List<SavedDeliveryAddress>,
     saveAddress: suspend (String?, DeliveryAddressInput) -> SavedDeliveryAddress,
-    loadQuote: suspend (String?, String?, String?, Boolean) -> CartQuote,
+    loadQuote: suspend (String?, String?, String?, Boolean, String?) -> CartQuote,
+    loadFriendRequests: suspend () -> List<FriendDeliveryRequest>,
+    createFriendRequest: suspend (String?) -> FriendDeliveryRequest,
+    cancelFriendRequest: suspend (String) -> FriendDeliveryRequest,
     loadLoyalty: suspend () -> LoyaltyBalance?,
     loadRelayPoints: suspend () -> List<RelayDestination>,
     loadPaymentProviders: suspend () -> List<CheckoutProvider>,
@@ -97,6 +103,7 @@ internal fun BasketContent(
     onOpenOrders: () -> Unit,
     onBrowse: () -> Unit,
     allowSystemBack: Boolean,
+    checkoutBackRequest: Int = 0,
     modifier: Modifier = Modifier,
     onProgressChanged: (CheckoutStep, Boolean) -> Unit = { _, _ -> },
     onApplyPromoCode: suspend (String) -> CartPromoCodeResult = { CartPromoCodeResult.Unavailable },
@@ -179,7 +186,16 @@ internal fun BasketContent(
     var addressesFailed by remember { mutableStateOf(false) }
     var addressId by remember { mutableStateOf<String?>(null) }
     var addressRevision by remember { mutableIntStateOf(0) }
+    var editAddressRequested by remember { mutableStateOf(false) }
     var relayPickup by remember { mutableStateOf(false) }
+    var friendDelivery by remember { mutableStateOf(false) }
+    val friend = rememberFriendDeliveryState(
+        active = checkoutOpen && friendDelivery,
+        load = loadFriendRequests,
+        create = createFriendRequest,
+        cancel = cancelFriendRequest,
+    )
+    val deliveryRequestId = friend.readyId.takeIf { friendDelivery }
     var relayPointId by remember { mutableStateOf<String?>(null) }
     var relayPoints by remember { mutableStateOf<List<RelayDestination>?>(null) }
     var relaysFailed by remember { mutableStateOf(false) }
@@ -192,16 +208,20 @@ internal fun BasketContent(
     val canRedeem = canUsePoints()
     val usePoints = canRedeem && redeemLoyaltyPoints
 
-    LaunchedEffect(checkoutOpen, busy, relayPickup, quoteRefresh) {
-        if (!checkoutOpen || busy || relayPickup) return@LaunchedEffect
+    LaunchedEffect(checkoutOpen, busy, relayPickup, friendDelivery, quoteRefresh) {
+        if (!checkoutOpen || busy || relayPickup || friendDelivery) return@LaunchedEffect
         addressesFailed = false
+        val revisionAtLoad = addressRevision
         try {
-            addresses = loadAddresses().filter { it.id.isNotBlank() }
-            addressId = addressId?.takeIf { id -> addresses.orEmpty().any { it.id == id } }
-                ?: addresses.orEmpty().firstOrNull()?.id
+            val loadedAddresses = loadAddresses().filter { it.id.isNotBlank() }
+            if (revisionAtLoad != addressRevision) return@LaunchedEffect
+            addresses = loadedAddresses
+            addressId = addressId?.takeIf { id -> loadedAddresses.any { it.id == id } }
+                ?: loadedAddresses.firstOrNull()?.id
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
+            if (revisionAtLoad != addressRevision) return@LaunchedEffect
             addresses = null
             addressesFailed = true
         }
@@ -231,26 +251,41 @@ internal fun BasketContent(
         }
     }
 
-    val quoteAddressId = addressId.takeUnless { relayPickup }
-    val selectedAddressAvailable = relayPickup || (!addressesFailed && addresses.orEmpty().any { it.id == quoteAddressId })
+    val quoteAddressId = addressId.takeUnless { relayPickup || friendDelivery }
+    val selectedAddress = addresses?.firstOrNull { it.id == quoteAddressId }
+    val selectedAddressAvailable = when {
+        friendDelivery -> deliveryRequestId != null
+        relayPickup -> true
+        else -> !addressesFailed && selectedAddress != null
+    }
+    val addressPinProblem = selectedAddress?.let { address ->
+        val coordinates = if (address.latitude != null && address.longitude != null) {
+            DeliveryCoordinates(address.latitude, address.longitude).takeIf { it.valid() }
+        } else null
+        when {
+            coordinates == null -> CheckoutDeliveryIssue.MissingPin
+            !coordinates.isInTogo() -> CheckoutDeliveryIssue.OutsideTogo
+            else -> null
+        }
+    }
     val selectedRelayAvailable = !relayPickup ||
         (!relayBlocked && !relaysFailed && relayPoints.orEmpty().any { it.id == relayPointId })
-    var quote by remember(cart.items, quoteAddressId, addressRevision, relayPointId, relayPickup, deliveryMode, usePoints, quoteRefresh) {
+    var quote by remember(cart.items, selectedAddress, addressRevision, relayPointId, relayPickup, friendDelivery, deliveryRequestId, deliveryMode, usePoints, quoteRefresh) {
         mutableStateOf<CartQuote?>(null)
     }
-    var deliveryChoices by remember(cart.items, quoteAddressId, addressRevision, relayPointId, relayPickup) {
+    var deliveryChoices by remember(cart.items, selectedAddress, addressRevision, relayPointId, relayPickup, friendDelivery, deliveryRequestId) {
         mutableStateOf<CartQuote?>(null)
     }
-    var quoteFailure by remember(cart.items, quoteAddressId, addressRevision, relayPointId, relayPickup, deliveryMode, usePoints, quoteRefresh) {
+    var quoteFailure by remember(cart.items, selectedAddress, addressRevision, relayPointId, relayPickup, friendDelivery, deliveryRequestId, deliveryMode, usePoints, quoteRefresh) {
         mutableStateOf<QuoteFailure?>(null)
     }
     val quoteFailed = quoteFailure != null
     var quoteLoading by remember { mutableStateOf(false) }
     LaunchedEffect(
-        checkoutOpen, cart.items, quoteAddressId, addressRevision, relayPointId, relayPickup, deliveryMode,
-        selectedAddressAvailable, selectedRelayAvailable, updating, quoteRefresh, usePoints,
+        checkoutOpen, cart.items, selectedAddress, addressRevision, relayPointId, relayPickup, deliveryMode,
+        selectedAddressAvailable, selectedRelayAvailable, updating, quoteRefresh, usePoints, deliveryRequestId,
     ) {
-        if (!checkoutOpen || updating || !selectedAddressAvailable ||
+        if (!checkoutOpen || updating || !selectedAddressAvailable || addressPinProblem != null ||
             (relayPickup && (relayBlocked || relayPointId == null))
         ) return@LaunchedEffect
         if (!selectedRelayAvailable) {
@@ -261,12 +296,16 @@ internal fun BasketContent(
         quoteLoading = true
         quoteFailure = null
         try {
-            val refreshed = loadQuote(quoteAddressId, relayPointId, deliveryMode, usePoints)
+            val refreshed = loadQuote(quoteAddressId, relayPointId, deliveryMode, usePoints, deliveryRequestId)
             if (refreshed.testOrderAvailable) redeemLoyaltyPoints = false
             quote = refreshed
             deliveryChoices = refreshed
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: DeliveryAddressOutsideZone) {
+            deliveryChoices = null
+            quoteFailure = QuoteFailure.OutsideZone
+            requestedStep = CheckoutStep.Delivery
         } catch (_: DeliveryOptionUnavailable) {
             if (deliveryMode != null) {
                 deliveryModeChanged = true
@@ -291,6 +330,7 @@ internal fun BasketContent(
             quoteFailure = QuoteFailure.IncompatibleModes(problem.unavailableModes)
             requestedStep = CheckoutStep.Delivery
         } catch (_: Exception) {
+            deliveryChoices = null
             quoteFailure = QuoteFailure.Unavailable
         } finally {
             quoteLoading = false
@@ -298,11 +338,14 @@ internal fun BasketContent(
     }
     val currentQuote = quote?.takeIf {
         !updating && !quoteLoading && !quoteFailed && selectedAddressAvailable && selectedRelayAvailable &&
-            it.addressId == quoteAddressId && it.relayPointId == relayPointId &&
+            addressPinProblem == null &&
+            it.addressId == quoteAddressId && it.relayPointId == relayPointId && it.deliveryRequestId == deliveryRequestId &&
             relayPickup == (it.fulfillmentMode == "RELAY") && it.redeemLoyaltyPoints == usePoints &&
             (deliveryMode == null || it.deliveryOption?.id == deliveryMode)
     }
-    val destinationMessage = if (relayPickup) {
+    val destinationMessage = if (friendDelivery) {
+        Res.string.friend_delivery_checkout_waiting.takeUnless { selectedAddressAvailable }
+    } else if (relayPickup) {
         when {
             relayBlocked -> Res.string.cart_relay_home_only_title
             relaysFailed -> Res.string.cart_load_failed
@@ -320,17 +363,25 @@ internal fun BasketContent(
             else -> null
         }
     }
-    val deliveryRetryAvailable = if (relayPickup) !relayBlocked && (quoteFailed || relaysFailed) else quoteFailed || addressesFailed
+    val deliveryIssue = when {
+        addressPinProblem != null -> addressPinProblem
+        !friendDelivery && !relayPickup && addressesFailed -> CheckoutDeliveryIssue.AddressesUnavailable
+        relayPickup && !relayBlocked && relaysFailed -> CheckoutDeliveryIssue.RelaysUnavailable
+        relayPickup && !relayBlocked && relayPoints?.isEmpty() == true -> CheckoutDeliveryIssue.NoRelays
+        quoteFailure == QuoteFailure.OutsideZone && friendDelivery -> CheckoutDeliveryIssue.RecipientOutsideCoverage
+        quoteFailure == QuoteFailure.OutsideZone && !relayPickup -> CheckoutDeliveryIssue.OutsideCoverage
+        quoteFailure == QuoteFailure.Unavailable || quoteFailure == QuoteFailure.OutsideZone -> CheckoutDeliveryIssue.QuoteUnavailable
+        else -> null
+    }
     val blockedArticles = (quoteFailure as? QuoteFailure.BlockedItems)?.items.orEmpty()
     val incompatibleModes = (quoteFailure as? QuoteFailure.IncompatibleModes)?.modes
     val quoteFailureMessage = when {
         (quoteFailure as? QuoteFailure.BlockedItems)?.code == "merchant_not_accepting_orders" -> Res.string.cart_merchant_not_accepting_orders
         quoteFailure is QuoteFailure.BlockedItems -> Res.string.cart_review_unavailable
         incompatibleModes != null -> Res.string.checkout_delivery_no_compatible_mode
-        relayPickup -> Res.string.cart_relay_quote_failed
-        else -> Res.string.cart_quote_failed
+        else -> null
     }
-    val deliveryMessage = destinationMessage ?: when {
+    val deliveryMessage = deliveryIssue?.body ?: destinationMessage ?: when {
         quoteFailed -> quoteFailureMessage
         currentQuote == null -> Res.string.cart_updating_totals
         currentQuote.availableDeliveryModes.isNotEmpty() && currentQuote.deliveryOption == null ->
@@ -354,10 +405,7 @@ internal fun BasketContent(
         }
     }
     val testOrder = currentQuote?.testOrderAvailable == true
-    var testProvider by remember { mutableStateOf("yas_togo") }
-    val selectedProvider = if (testOrder) testProvider else "kkiapay"
-    val walletReady = providers.orEmpty().any { it.providerId == "kkiapay" && it.paymentAvailable && it.sandbox == testOrder }
-    val providerReady = if (selectedProvider == "yas_togo") testOrder else walletReady
+    val payment = selectCheckoutPayment(testOrder, providers, NetworkConfig.Environment)
 
     fun resetDeliveryMode() {
         deliveryMode = null
@@ -366,7 +414,8 @@ internal fun BasketContent(
         checkoutError = null
     }
 
-    fun selectFulfillment(pickup: Boolean) {
+    fun selectFulfillment(pickup: Boolean, forFriend: Boolean = false) {
+        friendDelivery = forFriend
         relayPickup = pickup
         relayPointId = null
         resetDeliveryMode()
@@ -400,15 +449,16 @@ internal fun BasketContent(
     fun retryQuote() {
         quote = null
         quoteRefresh++
+        if (friendDelivery) friend.refresh()
         onRefresh()
     }
 
     fun placeOrder() {
         if (submitting || requestedStep != CheckoutStep.Payment) return
         val reviewedQuote = currentQuote ?: return
-        val provider = if (reviewedQuote.testOrderAvailable) testProvider else "kkiapay"
-        if (!editingEnabled || (provider == "kkiapay" && !walletReady) || deliveryMessage != null ||
-            reviewedQuote.welcomeCreditPending || reviewedQuote.addressId != addressId.takeUnless { relayPickup } ||
+        if (!editingEnabled || !payment.available || deliveryMessage != null ||
+            reviewedQuote.welcomeCreditPending || reviewedQuote.addressId != quoteAddressId ||
+            reviewedQuote.deliveryRequestId != deliveryRequestId ||
             reviewedQuote.relayPointId != relayPointId ||
             reviewedQuote.redeemLoyaltyPoints != (canUsePoints() && redeemLoyaltyPoints) ||
             relayPickup != (reviewedQuote.fulfillmentMode == "RELAY")
@@ -417,7 +467,7 @@ internal fun BasketContent(
         checkoutError = null
         scope.launch {
             try {
-                submitCheckout(reviewedQuote, provider)
+                submitCheckout(reviewedQuote, payment.method.providerId)
                 onOpenOrders()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -439,7 +489,43 @@ internal fun BasketContent(
         }
     }
 
+    LaunchedEffect(checkoutBackRequest) {
+        if (checkoutBackRequest != 0 && checkoutOpen) goBack()
+    }
     PlatformBackHandler(enabled = checkoutOpen && allowSystemBack, onBack = ::goBack)
+    val deliveryIssueContent: @Composable () -> Unit = {
+        deliveryIssue?.let { issue ->
+            val canTryRelay = !relayPickup && !relayBlocked
+            val alternativeLabel = if (canTryRelay) Res.string.checkout_quote_try_relay else Res.string.checkout_quote_try_home
+            val switchDestination = {
+                requestedStep = CheckoutStep.Delivery
+                selectFulfillment(pickup = canTryRelay)
+            }
+            val primaryLabel = when (issue.recovery) {
+                DeliveryRecovery.EditPin -> Res.string.checkout_quote_update_pin
+                DeliveryRecovery.ReloadAddresses, DeliveryRecovery.ReloadRelays -> Res.string.checkout_quote_try_again
+                DeliveryRecovery.RefreshQuote -> Res.string.checkout_quote_refresh
+                DeliveryRecovery.SwitchDestination -> alternativeLabel
+            }
+            CheckoutDeliveryIssueCard(
+                issue = issue,
+                primaryLabel = primaryLabel,
+                onPrimary = {
+                    requestedStep = CheckoutStep.Delivery
+                    when (issue.recovery) {
+                        DeliveryRecovery.EditPin -> editAddressRequested = true
+                        DeliveryRecovery.SwitchDestination -> switchDestination()
+                        else -> retryQuote()
+                    }
+                },
+                secondaryLabel = alternativeLabel.takeIf {
+                    issue.recovery != DeliveryRecovery.SwitchDestination && (relayPickup || canTryRelay)
+                },
+                onSecondary = switchDestination,
+                enabled = editingEnabled,
+            )
+        }
+    }
     val labels = checkoutStepLabels()
     val description = step.progressDescription(labels)
     val detailsById = remember(catalog) {
@@ -567,8 +653,23 @@ internal fun BasketContent(
                                 addresses = addresses,
                                 addressesFailed = addressesFailed,
                                 addressId = addressId,
+                                editAddressRequested = editAddressRequested,
+                                onAddressEditRequestHandled = { editAddressRequested = false },
+                                destinationIssue = deliveryIssueContent,
                                 activeLines = cart.items,
                                 relayPickup = relayPickup,
+                                friendDelivery = friendDelivery,
+                                friendDestination = {
+                                    FriendDeliveryDestination(
+                                        request = friend.request,
+                                        loaded = friend.loaded,
+                                        error = friend.error,
+                                        enabled = editingEnabled && !friend.working,
+                                        onCreate = friend::create,
+                                        onCancel = friend::cancel,
+                                        onRefresh = friend::refresh,
+                                    )
+                                },
                                 relayPoints = relayPoints,
                                 relaysFailed = relaysFailed,
                                 relayPointId = relayPointId,
@@ -588,7 +689,10 @@ internal fun BasketContent(
                                     updateSplit(pickupLineIds, savedForLater = true, pickupAfter = false)
                                 },
                                 onFulfillmentChanged = { pickup ->
-                                    if (relayPickup != pickup) selectFulfillment(pickup)
+                                    if (relayPickup != pickup || friendDelivery) selectFulfillment(pickup)
+                                },
+                                onFriendSelected = {
+                                    if (!friendDelivery) selectFulfillment(pickup = false, forFriend = true)
                                 },
                                 onAddressSelected = { id ->
                                     if (addressId != id) {
@@ -635,14 +739,12 @@ internal fun BasketContent(
                                     }
                                 }
                             }
-                            if (deliveryMessage == Res.string.cart_updating_totals ||
-                                (deliveryMessage == quoteFailureMessage && blockedArticles.isEmpty() && incompatibleModes == null) ||
-                                deliveryMessage == Res.string.checkout_delivery_choose_mode
+                            if (deliveryIssue == null && deliveryMessage != null &&
+                                (deliveryMessage == Res.string.cart_updating_totals ||
+                                    deliveryMessage == Res.string.checkout_delivery_choose_mode ||
+                                    (deliveryMessage == quoteFailureMessage && blockedArticles.isEmpty() && incompatibleModes == null))
                             ) {
                                 CheckoutMessage(appText(deliveryMessage), error = quoteFailed)
-                            }
-                            if (deliveryRetryAvailable) {
-                                TextButton(onClick = ::retryQuote, enabled = editingEnabled) { Text(appText(Res.string.cart_refresh)) }
                             }
                         }
                     }
@@ -657,14 +759,18 @@ internal fun BasketContent(
                                 }
                             }
                             if (currentQuote == null) {
-                                if (deliveryMessage != null) CheckoutMessage(appText(deliveryMessage), error = quoteFailed)
-                                if (deliveryRetryAvailable) {
-                                    TextButton(onClick = ::retryQuote, enabled = editingEnabled) { Text(appText(Res.string.cart_refresh)) }
+                                if (deliveryIssue != null) {
+                                    deliveryIssueContent()
+                                } else if (deliveryMessage != null) {
+                                    CheckoutMessage(appText(deliveryMessage), error = quoteFailed)
                                 }
                             } else {
                                 CheckoutHeading(appText(Res.string.cart_order_summary))
-                                val destination = if (relayPickup) relayPoints.orEmpty().firstOrNull { it.id == relayPointId }?.name
-                                else addresses.orEmpty().firstOrNull { it.id == addressId }?.label
+                                val destination = when {
+                                    friendDelivery -> appText(Res.string.friend_delivery_payment_destination)
+                                    relayPickup -> relayPoints.orEmpty().firstOrNull { it.id == relayPointId }?.name
+                                    else -> addresses.orEmpty().firstOrNull { it.id == addressId }?.label
+                                }
                                 CheckoutOrderSummary(currentQuote, cart, usePoints, destination)
                                 if (currentQuote.welcomeCreditPending) {
                                     TextButton(onClick = onOpenOrders, enabled = editingEnabled) {
@@ -675,17 +781,20 @@ internal fun BasketContent(
                                     CheckoutMessage(appText(Res.string.cart_demo_payment))
                                 }
                                 CheckoutHeading(appText(Res.string.basket_payment_section_title))
-                                CheckoutPaymentOptions(
+                                CheckoutPaymentCard(
                                     testOrder = testOrder,
-                                    provider = selectedProvider,
+                                    payment = payment,
                                     providersLoading = providers == null && !providersFailed,
                                     providersFailed = providersFailed,
-                                    walletReady = walletReady,
-                                    enabled = editingEnabled,
-                                    onProviderSelected = { if (testOrder) testProvider = it },
                                 )
-                                if (providersFailed) {
-                                    TextButton(onClick = { providerRefresh++ }, enabled = editingEnabled) { Text(appText(Res.string.cart_refresh)) }
+                                if (payment.sandboxNeedsTestBasket) {
+                                    TextButton(onClick = { requestedStep = CheckoutStep.Cart }, enabled = editingEnabled) {
+                                        Text(appText(Res.string.checkout_delivery_review_cart))
+                                    }
+                                } else if (providersFailed || (providers != null && !payment.available)) {
+                                    TextButton(onClick = { providerRefresh++ }, enabled = editingEnabled) {
+                                        Text(appText(Res.string.checkout_payment_check_availability))
+                                    }
                                 }
                             }
                         }
@@ -695,10 +804,16 @@ internal fun BasketContent(
         }
         val actionLabel = when (step) {
             CheckoutStep.Cart -> appText(Res.string.cart_continue_delivery) + " • " + formatCfa(cart.subtotalCfa)
-            CheckoutStep.Delivery -> appText(Res.string.cart_continue_payment)
+            CheckoutStep.Delivery -> appText(when {
+                deliveryIssue?.recovery == DeliveryRecovery.EditPin -> Res.string.checkout_quote_fix_address_to_continue
+                deliveryIssue == CheckoutDeliveryIssue.RecipientOutsideCoverage -> Res.string.checkout_quote_new_destination_required
+                deliveryIssue == CheckoutDeliveryIssue.NoRelays -> Res.string.checkout_quote_new_destination_required
+                friendDelivery && deliveryRequestId == null -> Res.string.checkout_quote_waiting_for_recipient
+                else -> Res.string.cart_continue_payment
+            })
             CheckoutStep.Payment -> appText(when {
                 submitting -> Res.string.checkout_submitting
-                testOrder -> Res.string.cart_test_proceed
+                payment.method == CheckoutPaymentMethod.LocalSimulation -> Res.string.cart_test_proceed
                 else -> Res.string.cart_continue_wallet
             })
         }
@@ -706,10 +821,12 @@ internal fun BasketContent(
             amount = if (step == CheckoutStep.Cart) cart.subtotalCfa else currentQuote?.totalCfa,
             step = step,
             actionLabel = actionLabel,
+            sandboxPayment = step == CheckoutStep.Payment && testOrder &&
+                payment.available && payment.method == CheckoutPaymentMethod.KkiaPay,
             enabled = editingEnabled && when (step) {
                 CheckoutStep.Cart -> cartAvailable
                 CheckoutStep.Delivery -> deliveryMessage == null
-                CheckoutStep.Payment -> currentQuote != null && providerReady && !currentQuote.welcomeCreditPending && deliveryMessage == null
+                CheckoutStep.Payment -> currentQuote != null && payment.available && !currentQuote.welcomeCreditPending && deliveryMessage == null
             },
             submitting = submitting,
             onBack = if (checkoutOpen) ::goBack else null,
@@ -803,6 +920,7 @@ private fun CheckoutActionDock(
     amount: Int?,
     step: CheckoutStep,
     actionLabel: String,
+    sandboxPayment: Boolean,
     enabled: Boolean,
     submitting: Boolean,
     onBack: (() -> Unit)?,
@@ -824,8 +942,21 @@ private fun CheckoutActionDock(
                 if (amount != null) {
                     if (cartSummary) CheckoutCartSummary(amount)
                     else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(appText(Res.string.basket_payment_total), Modifier.weight(1f),
-                            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                appText(Res.string.basket_payment_total),
+                                color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (sandboxPayment) {
+                                Text(
+                                    appText(Res.string.checkout_payment_sandbox_badge),
+                                    color = colors.primary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
                         Text(formatCfa(amount), style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold, color = colors.onSurface)
                     }
@@ -841,6 +972,7 @@ private fun CheckoutActionDock(
                             enabled = !submitting,
                             modifier = Modifier.size(48.dp),
                             shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.outlineVariant),
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, appText(Res.string.cd_back))
                         }
@@ -848,7 +980,11 @@ private fun CheckoutActionDock(
                     Button(
                         onClick = onNext,
                         enabled = enabled,
-                        shape = if (cartSummary) RoundedCornerShape(11.dp) else SequoDesign.ControlShape,
+                        shape = if (cartSummary) RoundedCornerShape(11.dp) else CircleShape,
+                        colors = if (cartSummary) ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(
+                            disabledContainerColor = colors.primary.copy(alpha = 0.13f),
+                            disabledContentColor = colors.onSurfaceVariant,
+                        ),
                         modifier = Modifier.weight(1f).heightIn(min = if (cartSummary) 48.dp else 52.dp),
                     ) {
                         Text(
@@ -894,57 +1030,51 @@ private fun CheckoutSummaryRow(label: String, value: String, monetary: Boolean =
 }
 
 @Composable
-private fun CheckoutPaymentOptions(
+private fun CheckoutPaymentCard(
     testOrder: Boolean,
-    provider: String,
+    payment: CheckoutPaymentSelection,
     providersLoading: Boolean,
     providersFailed: Boolean,
-    walletReady: Boolean,
-    enabled: Boolean,
-    onProviderSelected: (String) -> Unit,
 ) {
-    val choices = if (testOrder) listOf("yas_togo", "kkiapay") else listOf("kkiapay")
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (id in choices) {
-            val manualTest = id == "yas_togo"
-            val selected = provider == id
-            Surface(
-                shape = SequoDesign.CardShape,
-                color = if (selected) colors.surfaceContainerLow else colors.surface,
-                border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.6f)),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .selectable(
-                            selected = selected,
-                            enabled = enabled && (manualTest || walletReady),
-                            role = Role.RadioButton,
-                            onClick = { onProviderSelected(id) },
-                        ).padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    RadioButton(selected = selected, onClick = null, enabled = enabled && (manualTest || walletReady))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            appText(if (manualTest) Res.string.payment_test_manual else Res.string.payment_togo_methods),
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            appText(when {
-                                manualTest -> Res.string.payment_test_manual_detail
-                                providersFailed -> Res.string.checkout_provider_status_failed
-                                providersLoading -> Res.string.cart_loading
-                                walletReady && testOrder -> Res.string.payment_sandbox_detail
-                                walletReady -> Res.string.payment_kkiapay_detail
-                                else -> Res.string.payment_unavailable
-                            }),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
+    val manualTest = payment.method == CheckoutPaymentMethod.LocalSimulation
+    val detail = when {
+        manualTest -> Res.string.payment_test_manual_detail
+        providersFailed -> Res.string.checkout_provider_status_failed
+        providersLoading -> Res.string.cart_loading
+        payment.sandboxNeedsTestBasket -> Res.string.checkout_payment_sandbox_needs_test_basket
+        payment.available && testOrder -> Res.string.checkout_payment_sandbox_flow
+        payment.available -> Res.string.checkout_payment_live_flow
+        testOrder -> Res.string.checkout_payment_sandbox_unavailable
+        else -> Res.string.payment_unavailable
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = SequoDesign.CardShape,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(22.dp))
                 }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    appText(if (manualTest) Res.string.payment_test_manual else Res.string.checkout_payment_kkiapay_title),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    appText(detail),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
             }
         }
     }
@@ -1044,6 +1174,7 @@ private fun CheckoutOrderSummary(quote: CartQuote, cart: CartSnapshot, usePoints
 
 private sealed interface QuoteFailure {
     data object Unavailable : QuoteFailure
+    data object OutsideZone : QuoteFailure
     data class BlockedItems(val items: List<CartItemBlock>, val code: String) : QuoteFailure
     data class IncompatibleModes(val modes: List<DeliveryModeRestriction>) : QuoteFailure
 }
