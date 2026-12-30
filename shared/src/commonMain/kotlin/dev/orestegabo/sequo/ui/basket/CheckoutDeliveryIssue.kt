@@ -5,14 +5,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +70,7 @@ internal fun CheckoutDeliveryIssueCard(
     val isAvailabilityNotice = issue == CheckoutDeliveryIssue.NoRelays
     val accent = if (isAvailabilityNotice) colors.primary else colors.error
     val background = if (isAvailabilityNotice) colors.surface
-        else colors.errorContainer.copy(alpha = 0.3f).compositeOver(colors.surface)
+        else colors.errorContainer.copy(alpha = 0.32f).compositeOver(colors.surface)
     Surface(
         modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         shape = RoundedCornerShape(14.dp),
@@ -73,20 +78,18 @@ internal fun CheckoutDeliveryIssueCard(
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, accent.copy(alpha = 0.48f)),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        Row(
+            modifier = Modifier.padding(start = 14.dp, top = 14.dp, end = 12.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    Icons.Outlined.ErrorOutline,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(20.dp),
-                )
+            Icon(
+                if (isAvailabilityNotice) Icons.Outlined.Info else Icons.Outlined.WarningAmber,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.padding(top = 1.dp).size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
                     appText(issue.title),
                     modifier = Modifier.semantics { heading() },
@@ -94,22 +97,32 @@ internal fun CheckoutDeliveryIssueCard(
                     fontWeight = FontWeight.SemiBold,
                     color = accent,
                 )
-            }
-            Text(appText(issue.body), style = MaterialTheme.typography.bodyMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(
-                    onClick = onPrimary,
-                    enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
-                    border = BorderStroke(1.dp, accent.copy(alpha = if (enabled) 0.48f else 0.22f)),
-                ) {
-                    Text(appText(primaryLabel))
-                }
-                if (secondaryLabel != null) {
-                    TextButton(onClick = onSecondary, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(appText(secondaryLabel))
+                Text(appText(issue.body), style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(
+                        onClick = onPrimary,
+                        enabled = enabled,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
+                        border = BorderStroke(1.dp, accent.copy(alpha = if (enabled) 0.48f else 0.22f)),
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 7.dp),
+                    ) {
+                        if (issue.recovery == DeliveryRecovery.RefreshQuote) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                        }
+                        Text(appText(primaryLabel))
+                    }
+                    if (secondaryLabel != null) {
+                        TextButton(
+                            onClick = onSecondary,
+                            enabled = enabled,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
+                        ) {
+                            Text(appText(secondaryLabel))
+                        }
                     }
                 }
             }
