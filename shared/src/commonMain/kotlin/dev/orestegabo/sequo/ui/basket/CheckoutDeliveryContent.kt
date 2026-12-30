@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.outlined.AddLocationAlt
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.LocalShipping
@@ -141,8 +143,10 @@ internal fun CheckoutDeliveryContent(
         friendDelivery = friendDelivery,
         enabled = enabled && !splitPending,
         onFulfillmentChanged = onFulfillmentChanged,
-        onFriendSelected = onFriendSelected,
     )
+    if (relayPickup || friendDelivery) {
+        CheckoutFriendOption(friendDelivery, enabled && !splitPending, onFriendSelected)
+    }
 
     val destination = when {
         friendDelivery -> CheckoutDestination.Friend
@@ -216,6 +220,9 @@ internal fun CheckoutDeliveryContent(
         }
 
         if (relayPickup || friendDelivery) destinationIssue()
+    }
+    if (destination == CheckoutDestination.Home) {
+        CheckoutFriendOption(friendDelivery, enabled && !splitPending, onFriendSelected)
     }
 
     if (blockedArticles.isNotEmpty()) {
@@ -437,7 +444,8 @@ private fun CheckoutRelayEligibility(
             val label = if (eligibleQuantity == 1) appText(Res.string.cart_relay_eligible_one)
             else appText(Res.string.cart_relay_eligible_count).replace("%1\$d", eligibleQuantity.toString())
             Row(
-                modifier = Modifier.fillMaxWidth().background(colors.primaryContainer, shape).padding(10.dp),
+                modifier = Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.55f), shape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -453,7 +461,7 @@ private fun CheckoutRelayEligibility(
 
         if (restrictedLines.isNotEmpty()) {
             Column(
-                modifier = Modifier.fillMaxWidth().background(colors.surfaceContainerLow, shape).padding(10.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
@@ -564,20 +572,35 @@ private fun CheckoutRestrictedItem(
     onSaveForLater: (() -> Unit)? = null,
     enabled: Boolean = true,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
-        Icon(Icons.Outlined.ShoppingBag, null, Modifier.size(17.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-            if (detail.isNotBlank()) CheckoutDeliveryDetail(detail)
-            if (onSaveForLater != null) {
-                val saveLabel = appText(Res.string.cart_relay_save_product).replace("%1\$s", name)
-                TextButton(
-                    onClick = onSaveForLater,
-                    enabled = enabled,
-                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = saveLabel },
-                ) {
-                    Text(appText(Res.string.cart_save_for_later))
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = if (onSaveForLater == null) Color.Transparent else colors.surfaceContainerLow,
+        border = if (onSaveForLater == null) null else BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Row(
+            modifier = if (onSaveForLater == null) Modifier else Modifier.padding(start = 10.dp, end = 10.dp, top = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(Icons.Outlined.ShoppingBag, null, Modifier.padding(top = 1.dp).size(18.dp), tint = colors.onSurfaceVariant)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                if (detail.isNotBlank()) CheckoutDeliveryDetail(detail)
+                if (onSaveForLater != null) {
+                    val saveLabel = appText(Res.string.cart_relay_save_product).replace("%1\$s", name)
+                    TextButton(
+                        onClick = onSaveForLater,
+                        enabled = enabled,
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = saveLabel },
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),
+                    ) {
+                        Icon(Icons.Outlined.BookmarkBorder, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(appText(Res.string.cart_save_for_later))
+                    }
                 }
             }
         }
@@ -644,7 +667,6 @@ private fun CheckoutFulfillmentPicker(
     friendDelivery: Boolean,
     enabled: Boolean,
     onFulfillmentChanged: (Boolean) -> Unit,
-    onFriendSelected: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val indicatorProgress by animateFloatAsState(
@@ -704,33 +726,39 @@ private fun CheckoutFulfillmentPicker(
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = SequoDesign.ControlHeight)
-                .clip(SequoDesign.ControlShape)
-                .background(if (friendDelivery) colors.primaryContainer else Color.Transparent)
-                .selectable(friendDelivery, enabled = enabled, role = Role.RadioButton, onClick = onFriendSelected)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val tint = when {
-                !enabled -> colors.onSurface.copy(alpha = 0.38f)
-                friendDelivery -> colors.onPrimaryContainer
-                else -> colors.primary
-            }
-            Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(19.dp), tint = tint)
-            Text(
-                appText(Res.string.friend_delivery_title),
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelLarge,
-                color = tint,
-            )
-            if (friendDelivery) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
-            } else {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
-            }
-        }
+    }
+}
+
+@Composable
+private fun CheckoutFriendOption(selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tint = when {
+        !enabled -> colors.onSurface.copy(alpha = 0.38f)
+        selected -> colors.onPrimaryContainer
+        else -> colors.primary
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = SequoDesign.ControlHeight)
+            .clip(SequoDesign.ControlShape)
+            .background(if (selected) colors.primaryContainer else Color.Transparent)
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(19.dp), tint = tint)
+        Text(
+            appText(Res.string.friend_delivery_title),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge,
+            color = tint,
+        )
+        Icon(
+            if (selected) Icons.Filled.CheckCircle else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = tint,
+        )
     }
 }
 
