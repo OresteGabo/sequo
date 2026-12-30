@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.outlined.AddLocationAlt
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -868,6 +869,7 @@ private fun CheckoutAddressCard(
     onEdit: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val showMap = selected && !showSelection
     val recipient = address.recipientName.takeIf { address.kind == "OTHER" && it != address.label }
     val detail = listOfNotNull(recipient, address.streetHint, address.area, address.city)
         .filter { it.isNotBlank() }.joinToString(", ")
@@ -879,8 +881,9 @@ private fun CheckoutAddressCard(
         border = BorderStroke(1.dp, if (showSelection && selected) colors.primary else colors.outlineVariant),
         shadowElevation = 1.dp,
     ) {
+        val mapBackground = if (showMap) Modifier.checkoutAddressMap() else Modifier
         Row(
-            Modifier.padding(end = 8.dp),
+            modifier = mapBackground.padding(end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -906,16 +909,29 @@ private fun CheckoutAddressCard(
                 }
                 if (showSelection) RadioButton(selected = selected, onClick = null, enabled = enabled)
             }
+            if (showMap) {
+                Icon(
+                    Icons.Filled.Place,
+                    contentDescription = null,
+                    modifier = Modifier.size(27.dp),
+                    tint = colors.primary,
+                )
+            }
             IconButton(onClick = onEdit, enabled = enabled, modifier = Modifier.size(SequoDesign.ControlHeight)) {
-                Box(
-                    modifier = Modifier.size(36.dp).background(colors.surfaceContainerLow, CircleShape),
-                    contentAlignment = Alignment.Center,
+                Surface(
+                    modifier = Modifier.size(36.dp),
+                    shape = CircleShape,
+                    color = if (showMap) colors.surface else colors.surfaceContainerLow,
+                    contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
+                    shadowElevation = if (showMap) 2.dp else 0.dp,
                 ) {
-                    Icon(
-                        Icons.Outlined.Edit,
-                        contentDescription = appText(Res.string.cart_edit_address) + " · " + address.label,
-                        modifier = Modifier.size(19.dp),
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Outlined.Edit,
+                            contentDescription = appText(Res.string.cart_edit_address) + " · " + address.label,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
             }
         }
