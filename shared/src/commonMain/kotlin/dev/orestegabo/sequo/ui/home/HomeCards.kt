@@ -214,7 +214,7 @@ internal fun HomeSignalPill(icon: ImageVector, label: String, color: Color, modi
 }
 
 @Composable
-internal fun HomePopularPicks(
+internal fun HomeFeaturedProducts(
     title: String,
     subtitle: String,
     products: List<Pair<SequoShop, SequoProduct>>,

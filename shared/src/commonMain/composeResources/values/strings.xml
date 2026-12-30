@@ -199,7 +199,7 @@
     <string name="home_see_all">See all</string>
     <string name="home_less">Less</string>
     <string name="home_categories">Categories</string>
-    <string name="home_popular_picks">Popular picks</string>
+    <string name="home_featured_products">Featured products</string>
     <string name="home_shop_by_need">Shop by need</string>
     <string name="home_need_back_to_school">Back to school</string>
     <string name="home_need_set_up_home">Set up your home</string>
@@ -210,7 +210,7 @@
     <string name="home_need_get_active">Get active</string>
     <string name="home_need_empty_title">No products in this collection right now</string>
     <string name="home_need_empty_detail">Browse the catalogue to find other products from local shops.</string>
-    <string name="home_nearby_shops">Nearby shops</string>
+    <string name="home_category_shops">Shops in this category</string>
     <string name="home_catalog_load_error">Unable to load Sequo catalog.</string>
     <string name="home_unpin_category">Unpin category</string>
     <string name="home_pin_category">Pin category</string>

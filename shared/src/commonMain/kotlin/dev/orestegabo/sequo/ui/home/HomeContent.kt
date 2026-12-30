@@ -272,8 +272,8 @@ internal fun HomeContent(
                                 onAction = { onDestinationSelected(SequoSection.Markets) },
                                 compact = true,
                             )
-                        } else HomePopularPicks(
-                            title = appText(Res.string.home_popular_picks),
+                        } else HomeFeaturedProducts(
+                            title = appText(Res.string.home_featured_products),
                             subtitle = appCatalogText(selectedType.supportLabel),
                             products = featuredProducts,
                             columns = columns,
@@ -283,13 +283,13 @@ internal fun HomeContent(
                         )
                     }
                 }
-                if (selectedShops.isNotEmpty()) item(key = "nearby-shops") {
+                if (selectedShops.isNotEmpty()) item(key = "category-shops") {
                     Column(
                         modifier = Modifier.padding(horizontal = SequoDesign.ScreenGutter),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         MarketplaceSectionHeader(
-                            title = appText(Res.string.home_nearby_shops),
+                            title = appText(Res.string.home_category_shops),
                             action = appCatalogText(selectedType.supportLabel),
                             onAction = { onDestinationSelected(SequoSection.Markets) },
                         )

@@ -199,7 +199,7 @@
     <string name="home_see_all">Voir tout</string>
     <string name="home_less">Moins</string>
     <string name="home_categories">Categories</string>
-    <string name="home_popular_picks">Populaires</string>
+    <string name="home_featured_products">Produits à découvrir</string>
     <string name="home_shop_by_need">Par besoin</string>
     <string name="home_need_back_to_school">Rentrée scolaire</string>
     <string name="home_need_set_up_home">Aménager son logement</string>
@@ -210,7 +210,7 @@
     <string name="home_need_get_active">S’équiper pour le sport</string>
     <string name="home_need_empty_title">Aucun produit dans cette sélection pour le moment</string>
     <string name="home_need_empty_detail">Parcourez le catalogue pour découvrir d’autres produits des boutiques locales.</string>
-    <string name="home_nearby_shops">Proches</string>
+    <string name="home_category_shops">Boutiques de cette catégorie</string>
     <string name="home_catalog_load_error">Impossible de charger le catalogue Sequo.</string>
     <string name="home_unpin_category">Retirer</string>
     <string name="home_pin_category">Epingler</string>
