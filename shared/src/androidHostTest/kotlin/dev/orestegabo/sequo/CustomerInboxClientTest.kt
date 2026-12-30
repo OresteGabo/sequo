@@ -35,7 +35,9 @@ class CustomerInboxClientTest {
             assertEquals("Bearer own-token", request.headers[HttpHeaders.Authorization])
             if (request.url.encodedPath.endsWith("/me")) respond(profile(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             else {
-                assertEquals("true", request.url.parameters["includeArchived"]); assertEquals("100", request.url.parameters["limit"])
+                assertEquals("true", request.url.parameters["includeArchived"])
+                assertEquals("100", request.url.parameters["limit"])
+                assertEquals("SEQUO_CUSTOMER", request.url.parameters["appFamily"])
                 respond("[${row()},${row("merchant-message", family = "SEQUO_MERCHANT")}]", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }), base)
@@ -44,6 +46,16 @@ class CustomerInboxClientTest {
             assertEquals(listOf("notification-a"), inbox.map { it.id }); assertEquals(1, inbox.count { it.readAt == null })
             assertEquals(listOf("/api/auth/me", "/api/notifications/inbox"), paths)
         } finally { client.close() }
+    }
+    @Test fun unreadBadgeDistinguishesConfirmedZeroFromAnIncompleteInbox() {
+        val read = CustomerInboxMessage("notification", account, "SEQUO_CUSTOMER", "ORDER_CREATED",
+            "INFO", "Saved fixture order", "Fixture body", "2026-11-08T10:00:00Z", readAt = "2026-11-08T11:00:00Z")
+        val unread = read.copy(readAt = null)
+        val archived = unread.copy(archivedAt = "2026-11-08T11:00:00Z")
+        assertNull(listOf(read, archived).unreadSummary().badge)
+        assertEquals("1", listOf(read, unread, archived).unreadSummary().badge)
+        assertEquals("—", List(100) { read }.unreadSummary().badge)
+        assertEquals("1+", (List(99) { read } + unread).unreadSummary().badge)
     }
     @Test fun readArchiveAndRestoreUseExistingRoutesAndCanonicalReadback() = runBlocking<Unit> {
         var read = false; var archived = false; val writes = mutableListOf<Pair<HttpMethod, String>>()

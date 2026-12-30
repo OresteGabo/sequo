@@ -19,6 +19,9 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -33,6 +36,7 @@ import dev.orestegabo.sequo.feature.settings.AppLanguage
 import dev.orestegabo.sequo.feature.settings.LocalAppLanguage
 import kotlinx.coroutines.launch
 import dev.orestegabo.sequo.data.*
+import dev.orestegabo.sequo.core.notification.CustomerInboxUnreadCount
 import dev.orestegabo.sequo.design.SequoPageHeader
 import dev.orestegabo.sequo.domain.*
 import dev.orestegabo.sequo.feature.settings.appText
@@ -47,6 +51,7 @@ import dev.orestegabo.sequo.ui.chrome.*
 import dev.orestegabo.sequo.ui.components.*
 import dev.orestegabo.sequo.ui.home.*
 import dev.orestegabo.sequo.ui.markets.*
+import dev.orestegabo.sequo.ui.notifications.unreadStatus
 import dev.orestegabo.sequo.ui.orders.*
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.painterResource
@@ -61,7 +66,8 @@ internal fun SequoTopAppBar(
     onSearchClick: () -> Unit,
     onFavoritesClick: (() -> Unit)? = null,
     onNotificationsClick: () -> Unit,
-    notificationUnreadCount: Int = 0,
+    notificationUnreadCount: CustomerInboxUnreadCount? = null,
+    showNotificationCount: Boolean = false,
     productListing: SequoProductListing? = null,
     fallbackProductTitle: String? = null,
     showBackButton: Boolean = false,
@@ -180,10 +186,21 @@ internal fun SequoTopAppBar(
                     Icon(Icons.Filled.FavoriteBorder, savedProductsTitle(), modifier = Modifier.size(23.dp))
                 }
             }
-            IconButton(onClick = onNotificationsClick) {
-                BadgedBox(badge = { if (notificationUnreadCount > 0) Badge {
-                    Text(if (notificationUnreadCount > 99) "99+" else "$notificationUnreadCount")
-                } }) { Icon(Icons.Filled.NotificationsNone, appText(Res.string.cd_notifications), modifier = Modifier.size(23.dp)) }
+            val unreadStatus = if (showNotificationCount) notificationUnreadCount.unreadStatus() else null
+            val badge = if (showNotificationCount) {
+                if (notificationUnreadCount == null) "—" else notificationUnreadCount.badge
+            } else null
+            IconButton(
+                onClick = onNotificationsClick,
+                modifier = if (unreadStatus != null) Modifier.semantics { stateDescription = unreadStatus } else Modifier,
+            ) {
+                BadgedBox(badge = {
+                    if (badge == "—") Badge(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ) { Text(badge, Modifier.clearAndSetSemantics {}) }
+                    else if (badge != null) Badge { Text(badge, Modifier.clearAndSetSemantics {}) }
+                }) { Icon(Icons.Filled.NotificationsNone, appText(Res.string.cd_notifications), modifier = Modifier.size(23.dp)) }
             }
         }
     }

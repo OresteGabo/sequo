@@ -87,7 +87,6 @@ internal fun NotificationsContent(
     onSignInRequested: (() -> Unit)? = null,
     onOpenPrivacy: () -> Unit = {},
     onOpenTerms: () -> Unit = {},
-    onUnreadCountChanged: (Int) -> Unit = {},
 ) {
     var selectedFilter by remember { mutableStateOf(NotificationFilter.Today) }
     val notifications = remember { demoNotifications() }
@@ -103,10 +102,6 @@ internal fun NotificationsContent(
     }
     val unreadCount = activeNotifications.count { it.unread }
     val inboxIsEmpty = notifications.isEmpty()
-
-    LaunchedEffect(unreadCount) {
-        onUnreadCountChanged(unreadCount)
-    }
 
     if (inboxIsEmpty) {
         NotificationEmptyState(filter = NotificationFilter.Today, onOpenOrders = onOpenOrders, onSignInRequested = onSignInRequested)
@@ -683,6 +678,3 @@ private fun NotificationCountPill(count: String) {
 }
 
 private fun demoNotifications(): List<SequoNotificationItem> = emptyList()
-
-internal fun defaultNotificationUnreadCount(): Int =
-    demoNotifications().count { it.unread }

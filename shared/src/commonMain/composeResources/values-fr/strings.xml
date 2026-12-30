@@ -327,6 +327,9 @@
     <string name="notif_header_attention">A traiter</string>
     <string name="notif_inbox">Inbox</string>
     <string name="notif_unread">non lus</string>
+    <string name="notif_unread_count_unavailable">Nombre de notifications non lues indisponible</string>
+    <string name="notif_unread_count">{count} notifications non lues</string>
+    <string name="notif_unread_count_at_least">Au moins {count} notifications non lues</string>
     <string name="notif_need_attention">a traiter</string>
     <string name="notif_archived_lower">archives</string>
     <string name="notif_empty_detail">Toutes vos notifications seront gardees ici pour consulter leur etat a tout moment.</string>

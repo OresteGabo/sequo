@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.auth.CurrentUser
 import dev.orestegabo.sequo.core.auth.SavedDeliveryAddress
+import dev.orestegabo.sequo.core.notification.CustomerInboxClient
+import dev.orestegabo.sequo.core.notification.CustomerInboxUnreadCount
+import dev.orestegabo.sequo.core.notification.unreadSummary
 import dev.orestegabo.sequo.core.catalog.CatalogApiClient
 import dev.orestegabo.sequo.core.catalog.CatalogSnapshot
 import dev.orestegabo.sequo.core.catalog.HomeShoppingCollection
@@ -137,7 +140,25 @@ internal fun SequoShell(
     var homeCatalogState by remember { mutableStateOf<CatalogUiState>(CatalogUiState.Loading) }
     var loadedCatalogState by remember { mutableStateOf<CatalogUiState?>(null) }
     var catalogReload by remember { mutableStateOf<Job?>(null) }
-    var notificationUnreadCount by remember { mutableStateOf(defaultNotificationUnreadCount()) }
+    val latestInboxToken by rememberUpdatedState(cartAccessToken)
+    val inboxClient = remember(cartOwner) {
+        cartOwner?.let { CustomerInboxClient(it, { latestInboxToken() }, { latestCartOwner }) }
+    }
+    DisposableEffect(inboxClient) { onDispose { inboxClient?.close() } }
+    var notificationUnreadCount by remember(inboxClient) { mutableStateOf<CustomerInboxUnreadCount?>(null) }
+    var inboxReadAttempted by remember(inboxClient) { mutableStateOf(false) }
+    val inboxVisible = currentDestination == SequoSection.Notifications
+    LaunchedEffect(inboxClient, inboxVisible) {
+        if (inboxClient == null || inboxVisible || inboxReadAttempted) return@LaunchedEffect
+        inboxReadAttempted = true
+        notificationUnreadCount = try {
+            inboxClient.inbox().unreadSummary()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
     val catalogClient = remember { CatalogApiClient() }
     val categoryUsage = remember { mutableStateMapOf<String, Int>() }
     val pinnedCategoryKeys = remember { mutableStateListOf("food") }
@@ -577,6 +598,7 @@ internal fun SequoShell(
                         closeProductDetails()
                     },
                     notificationUnreadCount = notificationUnreadCount,
+                    showNotificationCount = inboxClient != null,
                     productListing = selectedProductListing,
                     fallbackProductTitle = cartLineToRechoose?.product?.name,
                     showBackButton = favoritesVisible || marketPageOpen || activeShoppingNeed != null ||
@@ -600,7 +622,7 @@ internal fun SequoShell(
                     currentDestination = currentDestination,
                     onDestinationSelected = ::navigateTo,
                     pendingBasketCount = basketCount,
-                    notificationUnreadCount = notificationUnreadCount,
+                    notificationBadge = notificationUnreadCount?.badge ?: "—".takeIf { inboxClient != null && notificationUnreadCount == null },
                     modifier = Modifier.background(MaterialTheme.colorScheme.surface).navigationBarsPadding(),
                 )
             },
@@ -750,17 +772,18 @@ internal fun SequoShell(
                         ordersInitialTab = tab
                     },
                     notificationsContent = {
-                        if (isGuest || currentUser == null) NotificationsContent(
+                        if (inboxClient == null || currentUser == null) NotificationsContent(
                             onSignInRequested = onSignInRequested,
                             onOpenOrders = { navigateTo(SequoSection.Orders) },
                             onOpenPrivacy = { onOpenLegal(LegalInitialTab.Privacy) },
                             onOpenTerms = { onOpenLegal(LegalInitialTab.Terms) },
-                            onUnreadCountChanged = { notificationUnreadCount = it },
                         ) else LiveCustomerNotificationsContent(
-                            accountId = currentUser.id,
-                            accessToken = cartAccessToken,
+                            client = inboxClient,
                             deliveryRequests = recipientDeliveryRequests,
-                            onUnreadCountChanged = { notificationUnreadCount = it },
+                            onUnreadCountChanged = {
+                                inboxReadAttempted = true
+                                notificationUnreadCount = it
+                            },
                             onSignInRequested = onSignInRequested,
                             onOpenOrders = { navigateTo(SequoSection.Orders) },
                             onOpenBargaining = { thread ->
@@ -846,7 +869,6 @@ internal fun SequoShell(
                     loadReferralCode = { cartClient.referralCode(checkNotNull(cartAccessToken())) },
                     claimReferral = { code -> cartClient.claimReferral(checkNotNull(cartAccessToken()), code) },
                     isGuest = isGuest,
-                    onNotificationUnreadCountChanged = { notificationUnreadCount = it },
                     onOpenLegal = onOpenLegal,
                     onSignInRequested = onSignInRequested,
                     onSwitchAccount = onSwitchAccount,
@@ -923,7 +945,6 @@ internal fun SequoContentStage(
     loadReferralCode: suspend () -> String?,
     claimReferral: suspend (String) -> CustomerReferralClaim,
     isGuest: Boolean,
-    onNotificationUnreadCountChanged: (Int) -> Unit,
     onOpenLegal: (LegalInitialTab) -> Unit,
     onSignInRequested: () -> Unit,
     onSwitchAccount: () -> Unit,

@@ -26,32 +26,29 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun LiveCustomerNotificationsContent(
-    accountId: String, accessToken: suspend () -> String?,
-    onUnreadCountChanged: (Int) -> Unit, onSignInRequested: () -> Unit, onOpenOrders: () -> Unit,
+    client: CustomerInboxClient,
+    onUnreadCountChanged: (CustomerInboxUnreadCount?) -> Unit, onSignInRequested: () -> Unit, onOpenOrders: () -> Unit,
     onOpenBargaining: suspend (BargainingThread) -> Unit,
     deliveryRequests: RecipientDeliveryRequests? = null,
 ) {
-    val latestAccount by rememberUpdatedState(accountId)
-    val latestToken by rememberUpdatedState(accessToken)
-    val client = remember(accountId) { CustomerInboxClient(accountId, { latestToken() }, { latestAccount }) }
-    var rows by remember(accountId) { mutableStateOf<List<CustomerInboxMessage>>(emptyList()) }
-    var loading by remember(accountId) { mutableStateOf(false) }
-    var failed by remember(accountId) { mutableStateOf(false) }
-    var hasLoaded by remember(accountId) { mutableStateOf(false) }
-    var expired by remember(accountId) { mutableStateOf(false) }
-    var archived by remember(accountId) { mutableStateOf(false) }
-    var active by remember(accountId) { mutableStateOf(true) }
+    var rows by remember(client) { mutableStateOf<List<CustomerInboxMessage>>(emptyList()) }
+    var loading by remember(client) { mutableStateOf(false) }
+    var failed by remember(client) { mutableStateOf(false) }
+    var hasLoaded by remember(client) { mutableStateOf(false) }
+    var expired by remember(client) { mutableStateOf(false) }
+    var archived by remember(client) { mutableStateOf(false) }
+    var active by remember(client) { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
     val language = LocalAppLanguage.current
     val text = customerInboxText(language)
-    var openingBargaining by remember(accountId) { mutableStateOf(false) }
-    var failedBargainingMessage by remember(accountId) { mutableStateOf<String?>(null) }
-    DisposableEffect(client) { onDispose { active = false; client.close() } }
+    var openingBargaining by remember(client) { mutableStateOf(false) }
+    var failedBargainingMessage by remember(client) { mutableStateOf<String?>(null) }
+    DisposableEffect(client) { onDispose { active = false } }
     suspend fun read() {
         val actual = client.inbox()
-        if (active && latestAccount == accountId) {
+        if (active) {
             rows = actual
-            onUnreadCountChanged(actual.count { it.readAt == null && it.archivedAt == null })
+            onUnreadCountChanged(actual.unreadSummary())
         }
     }
     fun run(action: CustomerInboxAction? = null, id: String? = null) {
@@ -67,7 +64,7 @@ internal fun LiveCustomerNotificationsContent(
                     rows = emptyList(); failed = true
                     expired = failure is CustomerInboxSessionUnavailable ||
                         ((failure as? SequoApiException)?.statusCode ?: (failure as? ResponseException)?.response?.status?.value) in setOf(401, 403)
-                    onUnreadCountChanged(0)
+                    onUnreadCountChanged(null)
                 }
             } finally { if (active) { loading = false; hasLoaded = true } }
         }
@@ -95,7 +92,7 @@ internal fun LiveCustomerNotificationsContent(
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(text.saved, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!loading && !failed) Text("${rows.count { it.readAt == null && it.archivedAt == null }} ${text.unread}",
+                if (hasLoaded && !loading && !failed) Text(rows.unreadSummary().unreadStatus(),
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
             IconButton(enabled = !loading, onClick = { run() }) { Icon(Icons.Default.Refresh, text.refresh) }

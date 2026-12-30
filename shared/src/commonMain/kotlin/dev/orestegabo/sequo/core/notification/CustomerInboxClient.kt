@@ -24,6 +24,25 @@ internal data class CustomerInboxMessage(
 
 internal enum class CustomerBargainingAlert { Counter, Accepted }
 
+private const val CustomerInboxLimit = 100
+
+internal data class CustomerInboxUnreadCount(val observed: Int, val limitReached: Boolean) {
+    val isUnknown: Boolean get() = limitReached && observed == 0
+
+    val badge: String? get() = when {
+        isUnknown -> "—"
+        observed == 0 -> null
+        observed >= CustomerInboxLimit -> "99+"
+        limitReached -> "$observed+"
+        else -> observed.toString()
+    }
+}
+
+internal fun List<CustomerInboxMessage>.unreadSummary() = CustomerInboxUnreadCount(
+    observed = count { it.readAt == null && it.archivedAt == null },
+    limitReached = size == CustomerInboxLimit,
+)
+
 internal val CustomerInboxMessage.bargainingAlert: CustomerBargainingAlert?
     get() = if (appFamily == "SEQUO_CUSTOMER") when (eventType) {
         "BARGAINING_COUNTERED" -> CustomerBargainingAlert.Counter
@@ -86,10 +105,13 @@ internal class CustomerInboxClient(
     suspend fun inbox(): List<CustomerInboxMessage> {
         val token = verifiedToken()
         val rows = client.get(url("notifications/inbox")) {
-            bearerAuth(token); parameter("includeArchived", true); parameter("limit", 100)
+            bearerAuth(token)
+            parameter("includeArchived", true)
+            parameter("limit", CustomerInboxLimit)
+            parameter("appFamily", "SEQUO_CUSTOMER")
         }.body<List<CustomerInboxMessage>>()
         current()
-        require(rows.size <= 100 && rows.map { it.id }.distinct().size == rows.size)
+        require(rows.size <= CustomerInboxLimit && rows.map { it.id }.distinct().size == rows.size)
         rows.forEach(::validate)
         return rows.filter { it.appFamily == "SEQUO_CUSTOMER" }
     }

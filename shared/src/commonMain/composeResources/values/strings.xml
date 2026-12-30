@@ -327,6 +327,9 @@
     <string name="notif_header_attention">Needs attention</string>
     <string name="notif_inbox">Inbox</string>
     <string name="notif_unread">unread</string>
+    <string name="notif_unread_count_unavailable">Unread count unavailable</string>
+    <string name="notif_unread_count">{count} unread notifications</string>
+    <string name="notif_unread_count_at_least">At least {count} unread notifications</string>
     <string name="notif_need_attention">need attention</string>
     <string name="notif_archived_lower">archived</string>
     <string name="notif_empty_detail">All your notifications will be saved here for you to access their state anytime.</string>

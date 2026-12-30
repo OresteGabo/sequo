@@ -26,7 +26,7 @@ internal fun SequoBottomBar(
     currentDestination: SequoSection,
     onDestinationSelected: (SequoSection) -> Unit,
     pendingBasketCount: Int = 0,
-    notificationUnreadCount: Int = 0,
+    notificationBadge: String? = null,
     destinations: List<SequoSection> = sequoPrimaryDestinations,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -39,10 +39,10 @@ internal fun SequoBottomBar(
             ) {
                 destinations.forEach { destination ->
                     val selected = destination == currentDestination
-                    val count = when (destination) {
-                        SequoSection.Basket -> pendingBasketCount
-                        SequoSection.Notifications -> notificationUnreadCount
-                        else -> 0
+                    val badge = when (destination) {
+                        SequoSection.Basket -> pendingBasketCount.takeIf { it > 0 }?.let { if (it > 99) "99+" else it.toString() }
+                        SequoSection.Notifications -> notificationBadge
+                        else -> null
                     }
                     Column(
                         Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp))
@@ -57,7 +57,7 @@ internal fun SequoBottomBar(
                             color = if (selected) colors.primary else Color.Transparent,
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                BadgedBox(badge = { if (count > 0) Badge { Text(if (count > 99) "99+" else "$count") } }) {
+                                BadgedBox(badge = { if (badge != null) Badge { Text(badge) } }) {
                                     Icon(
                                         destination.icon,
                                         contentDescription = null,
