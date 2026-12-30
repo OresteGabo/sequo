@@ -28,13 +28,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.outlined.AddLocationAlt
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.LocalShipping
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.Button
@@ -63,6 +63,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -82,6 +83,8 @@ import dev.orestegabo.sequo.core.catalog.DeliveryAddressInput
 import dev.orestegabo.sequo.core.catalog.DeliveryModeOffer
 import dev.orestegabo.sequo.core.catalog.DeliveryModeRestriction
 import dev.orestegabo.sequo.core.catalog.RelayDestination
+import dev.orestegabo.sequo.core.platform.DeliveryCoordinates
+import dev.orestegabo.sequo.core.platform.isInTogo
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.feature.settings.appText
 import dev.orestegabo.sequo.logic.selectedProductOptionLabels
@@ -869,7 +872,15 @@ private fun CheckoutAddressCard(
     onEdit: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val showMap = selected && !showSelection
+    val mapLink = if (selected && !showSelection) {
+        val latitude = address.latitude
+        val longitude = address.longitude
+        if (latitude != null && longitude != null) {
+            DeliveryCoordinates(latitude, longitude).takeIf { it.valid() && it.isInTogo() }?.mapLink()
+        } else null
+    } else null
+    val uriHandler = LocalUriHandler.current
+    var mapFailed by remember(mapLink) { mutableStateOf(false) }
     val recipient = address.recipientName.takeIf { address.kind == "OTHER" && it != address.label }
     val detail = listOfNotNull(recipient, address.streetHint, address.area, address.city)
         .filter { it.isNotBlank() }.joinToString(", ")
@@ -881,57 +892,69 @@ private fun CheckoutAddressCard(
         border = BorderStroke(1.dp, if (showSelection && selected) colors.primary else colors.outlineVariant),
         shadowElevation = 1.dp,
     ) {
-        val mapBackground = if (showMap) Modifier.checkoutAddressMap() else Modifier
-        Row(
-            modifier = mapBackground.padding(end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Column {
             Row(
-                modifier = Modifier.weight(1f).heightIn(min = 70.dp)
-                    .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
-                    .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    modifier = Modifier.size(38.dp),
-                    shape = CircleShape,
-                    color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
-                    contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                Row(
+                    modifier = Modifier.weight(1f).heightIn(min = 70.dp)
+                        .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
+                        .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Place, contentDescription = null, modifier = Modifier.size(21.dp))
+                    Surface(
+                        modifier = Modifier.size(38.dp),
+                        shape = CircleShape,
+                        color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
+                        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.Place, contentDescription = null, modifier = Modifier.size(21.dp))
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(address.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        if (detail.isNotBlank()) CheckoutDeliveryDetail(detail)
+                    }
+                    if (showSelection) RadioButton(selected = selected, onClick = null, enabled = enabled)
+                }
+                IconButton(onClick = onEdit, enabled = enabled, modifier = Modifier.size(SequoDesign.ControlHeight)) {
+                    Surface(
+                        modifier = Modifier.size(36.dp),
+                        shape = CircleShape,
+                        color = colors.surfaceContainerLow,
+                        contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Outlined.Edit,
+                                contentDescription = appText(Res.string.cart_edit_address) + " · " + address.label,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(address.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    if (detail.isNotBlank()) CheckoutDeliveryDetail(detail)
-                }
-                if (showSelection) RadioButton(selected = selected, onClick = null, enabled = enabled)
             }
-            if (showMap) {
-                Icon(
-                    Icons.Filled.Place,
-                    contentDescription = null,
-                    modifier = Modifier.size(27.dp),
-                    tint = colors.primary,
-                )
-            }
-            IconButton(onClick = onEdit, enabled = enabled, modifier = Modifier.size(SequoDesign.ControlHeight)) {
-                Surface(
-                    modifier = Modifier.size(36.dp),
-                    shape = CircleShape,
-                    color = if (showMap) colors.surface else colors.surfaceContainerLow,
-                    contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
-                    shadowElevation = if (showMap) 2.dp else 0.dp,
+            if (mapLink != null) {
+                TextButton(
+                    onClick = { mapFailed = runCatching { uriHandler.openUri(mapLink) }.isFailure },
+                    enabled = enabled,
+                    modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = SequoDesign.ControlHeight),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Outlined.Edit,
-                            contentDescription = appText(Res.string.cart_edit_address) + " · " + address.label,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
+                    Icon(Icons.Outlined.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(appText(Res.string.cart_view_saved_pin))
+                }
+                if (mapFailed) {
+                    Text(
+                        appText(Res.string.cart_saved_pin_open_failed),
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        color = colors.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }

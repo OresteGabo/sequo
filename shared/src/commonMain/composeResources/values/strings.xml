@@ -892,6 +892,8 @@
     <string name="cart_updating_totals">Updating totals…</string>
     <string name="cart_add_address">Add a new address</string>
     <string name="cart_edit_address">Edit address</string>
+    <string name="cart_view_saved_pin">View saved pin on map</string>
+    <string name="cart_saved_pin_open_failed">Could not open the saved pin on the map.</string>
     <string name="cart_address_contact_section">Recipient details</string>
     <string name="cart_address_details_section">Delivery address</string>
     <string name="cart_address_label">Address name</string>

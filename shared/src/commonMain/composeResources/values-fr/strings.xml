@@ -892,6 +892,8 @@
     <string name="cart_updating_totals">Mise à jour du total…</string>
     <string name="cart_add_address">Ajouter une adresse</string>
     <string name="cart_edit_address">Modifier l’adresse</string>
+    <string name="cart_view_saved_pin">Voir le repère enregistré sur la carte</string>
+    <string name="cart_saved_pin_open_failed">Impossible d’ouvrir le repère enregistré sur la carte.</string>
     <string name="cart_address_contact_section">Coordonnées du destinataire</string>
     <string name="cart_address_details_section">Adresse de livraison</string>
     <string name="cart_address_label">Nom de l’adresse</string>
