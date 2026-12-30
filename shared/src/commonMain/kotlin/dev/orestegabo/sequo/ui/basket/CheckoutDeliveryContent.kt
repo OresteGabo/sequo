@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,13 +29,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.outlined.AddLocationAlt
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.LocalShipping
-import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.Button
@@ -60,7 +61,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
@@ -813,10 +816,7 @@ private fun CheckoutHomeAddress(
                 CheckoutDestinationHeading(appText(Res.string.checkout_delivery_address))
             }
             if (selectedAddress != null) {
-                DeliveryDestinationToggle(showAllAddresses, enabled) {
-                    if (addresses.orEmpty().size > 1) showAllAddresses = !showAllAddresses
-                    else openEditor(selectedAddress)
-                }
+                DeliveryDestinationToggle(showAllAddresses, enabled) { showAllAddresses = !showAllAddresses }
             }
         }
         when {
@@ -841,14 +841,16 @@ private fun CheckoutHomeAddress(
             }
         }
         destinationIssue()
-        TextButton(
-            onClick = { openEditor(null) },
-            enabled = canOpenEditor,
-            modifier = Modifier.heightIn(min = SequoDesign.ControlHeight),
-        ) {
-            Icon(Icons.Outlined.AddLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(appText(Res.string.cart_add_address))
+        if (selectedAddress == null || showAllAddresses) {
+            TextButton(
+                onClick = { openEditor(null) },
+                enabled = canOpenEditor,
+                modifier = Modifier.heightIn(min = SequoDesign.ControlHeight),
+            ) {
+                Icon(Icons.Outlined.AddLocationAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(appText(Res.string.cart_add_address))
+            }
         }
     }
 
@@ -884,6 +886,9 @@ private fun CheckoutAddressCard(
     val recipient = address.recipientName.takeIf { address.kind == "OTHER" && it != address.label }
     val detail = listOfNotNull(recipient, address.streetHint, address.area, address.city)
         .filter { it.isNotBlank() }.joinToString(", ")
+    val selectAddress = if (showSelection) {
+        Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
+    } else Modifier
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -899,7 +904,7 @@ private fun CheckoutAddressCard(
             ) {
                 Row(
                     modifier = Modifier.weight(1f).heightIn(min = 70.dp)
-                        .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
+                        .then(selectAddress)
                         .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -920,12 +925,19 @@ private fun CheckoutAddressCard(
                     }
                     if (showSelection) RadioButton(selected = selected, onClick = null, enabled = enabled)
                 }
+                if (mapLink != null) {
+                    CheckoutAddressMapAction(enabled) {
+                        mapFailed = runCatching { uriHandler.openUri(mapLink) }.isFailure
+                    }
+                }
                 IconButton(onClick = onEdit, enabled = enabled, modifier = Modifier.size(SequoDesign.ControlHeight)) {
                     Surface(
                         modifier = Modifier.size(36.dp),
                         shape = CircleShape,
-                        color = colors.surfaceContainerLow,
+                        color = colors.surface,
                         contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
+                        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
+                        shadowElevation = 1.dp,
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -937,27 +949,57 @@ private fun CheckoutAddressCard(
                     }
                 }
             }
-            if (mapLink != null) {
-                TextButton(
-                    onClick = { mapFailed = runCatching { uriHandler.openUri(mapLink) }.isFailure },
-                    enabled = enabled,
-                    modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = SequoDesign.ControlHeight),
-                ) {
-                    Icon(Icons.Outlined.Map, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(appText(Res.string.cart_view_saved_pin))
-                }
-                if (mapFailed) {
-                    Text(
-                        appText(Res.string.cart_saved_pin_open_failed),
-                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        color = colors.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
+            if (mapFailed) {
+                Text(
+                    appText(Res.string.cart_saved_pin_open_failed),
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    color = colors.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun CheckoutAddressMapAction(enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val label = appText(Res.string.cart_view_saved_pin)
+    val fold = colors.surfaceVariant
+    Box(
+        modifier = Modifier.size(width = 54.dp, height = SequoDesign.ControlHeight)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Brush.horizontalGradient(listOf(colors.surface, colors.surfaceContainerHigh)))
+            .drawBehind {
+                // Folded-map symbol. The tap opens the actual saved coordinates.
+                val folds = Path().apply {
+                    moveTo(size.width * 0.28f, size.height * 0.02f)
+                    lineTo(size.width * 0.53f, size.height * 0.27f)
+                    lineTo(size.width * 0.72f, size.height * 0.03f)
+                    lineTo(size.width * 0.96f, size.height * 0.19f)
+                    lineTo(size.width * 0.82f, size.height * 0.90f)
+                    lineTo(size.width * 0.63f, size.height * 0.72f)
+                    lineTo(size.width * 0.43f, size.height * 0.98f)
+                    lineTo(size.width * 0.19f, size.height * 0.76f)
+                    close()
+                }
+                drawPath(folds, fold)
+                drawLine(colors.surface, Offset(size.width * 0.53f, size.height * 0.27f),
+                    Offset(size.width * 0.43f, size.height * 0.98f), 1.5.dp.toPx())
+                drawLine(colors.surface, Offset(size.width * 0.72f, size.height * 0.03f),
+                    Offset(size.width * 0.63f, size.height * 0.72f), 1.5.dp.toPx())
+            }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.Place,
+            contentDescription = null,
+            modifier = Modifier.size(26.dp),
+            tint = if (enabled) colors.primary else colors.onSurface.copy(alpha = 0.38f),
+        )
     }
 }
 
