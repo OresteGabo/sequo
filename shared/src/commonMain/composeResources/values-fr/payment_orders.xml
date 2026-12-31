@@ -1,3 +1,3 @@
 <resources>
-    <string name="payment_old_practice_checkout">Cette commande a été créée en simulation, sans débit. Remettez les articles de test dans votre panier pour essayer le paiement dans le Sandbox KKiaPay.</string>
+    <string name="payment_old_practice_checkout">Cette commande a été créée sans débit. Remettez les mêmes articles dans votre panier pour essayer le paiement avec KKiaPay.</string>
 </resources>

@@ -685,7 +685,6 @@
     <string name="photo_export_cancelled">Photo saving cancelled.</string>
     <string name="photo_export_in_progress">Finish the current save dialog first.</string>
     <string name="export_interrupted">Saving was interrupted. Please try again.</string>
-    <string name="auth_local_practice">Local practice · no real payments</string>
     <string name="orders_hide_detail">Hide details</string>
     <string name="bottom_orders">Orders</string>
     <string name="drawer_intro">Find a different way to shop.</string>
@@ -857,9 +856,9 @@
     <string name="cart_continue_payment">Continue to payment</string>
     <string name="cart_continue_wallet">Continue with KKiaPay</string>
     <string name="cart_order_summary">Order summary</string>
-    <string name="cart_demo_payment">Demo order · No charge. Open Orders after submitting to simulate payment and delivery.</string>
+    <string name="cart_demo_payment">No charge. Open Orders after placing your order to simulate payment and delivery.</string>
     <string name="cart_proceed">Proceed to checkout</string>
-    <string name="cart_test_proceed">Place test order · no charge</string>
+    <string name="cart_test_proceed">Place order · no charge</string>
     <string name="cart_your_address">Your address</string>
     <string name="cart_choose_address">Choose your delivery address to continue.</string>
     <string name="cart_choose_relay">Choose a relay point to collect your order.</string>
@@ -957,9 +956,9 @@
     <string name="search_result_count_one">1 result</string>
     <string name="payment_togo_methods">Yas Togo · Moov Africa</string>
     <string name="payment_kkiapay_detail">Secure mobile-money payment with KKiaPay. Your order is confirmed after verification.</string>
-    <string name="payment_sandbox_detail">KKiaPay sandbox · Test products only. No real money is moved.</string>
+    <string name="payment_sandbox_detail">Only eligible items can be paid for without a charge.</string>
     <string name="payment_unavailable">Payments will be available once our payment account is activated.</string>
-    <string name="payment_test_manual">Simulate a test payment</string>
+    <string name="payment_test_manual">Simulate payment</string>
     <string name="payment_test_manual_detail">No wallet request or charge. Confirm the simulation from Orders.</string>
     <string name="payment_continue">Continue payment</string>
     <string name="payment_check">Check payment</string>

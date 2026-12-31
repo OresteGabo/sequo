@@ -23,11 +23,10 @@ fun TestAccountLoginEntry(available: suspend () -> Boolean, onSignIn: suspend (S
     val scope=rememberCoroutineScope()
     LaunchedEffect(Unit) { try { enabled=available() } catch(e:CancellationException){throw e} catch(_:Exception){} }
     if (!enabled) return
-    TextButton(onClick={open=true;failed=false},modifier=modifier) { Text(if(french) "Connexion au compte de test" else "Sign in to a test account") }
+    TextButton(onClick={open=true;failed=false},modifier=modifier) { Text(if(french) "Se connecter avec un identifiant" else "Sign in with a username") }
     if(open) AlertDialog(onDismissRequest={if(!busy){open=false;password=""}},
-        title={Text(if(french) "Compte de test" else "Test account")},
+        title={Text(if(french) "Connexion" else "Sign in")},
         text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Text(if(french) "Utilisez les identifiants prives du guide de test." else "Use the private credentials from your testing guide.",style=MaterialTheme.typography.bodySmall)
             OutlinedTextField(username,{username=it;failed=false},label={Text(if(french) "Nom du compte" else "Username")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Ascii,autoCorrectEnabled=false))
             OutlinedTextField(password,{password=it;failed=false},label={Text(if(french) "Mot de passe" else "Password")},singleLine=true,enabled=!busy,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,autoCorrectEnabled=false))
             if(failed) Text(if(french) "Connexion refusee. Verifiez les identifiants, l'application et la date d'expiration du compte." else "Sign-in failed. Check the credentials, app and account expiry.",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)

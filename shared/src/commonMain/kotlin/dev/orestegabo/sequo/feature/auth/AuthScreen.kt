@@ -281,8 +281,6 @@ private fun SocialAuthPage(
                     DemoLoginPanel(language, localFixtureBusy, onDemoLogin)
                 }
                 if (localFixtureAccounts.isNotEmpty()) {
-                    Text(appText(Res.string.auth_local_practice), style = MaterialTheme.typography.labelMedium,
-                        color = colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                     localFixtureAccounts.forEach { account ->
                         OutlinedButton(onClick = { onLocalFixtureLogin(account) }, enabled = !localFixtureBusy,
                             modifier = Modifier.fillMaxWidth()) { Text(account.label) }
@@ -2200,12 +2198,25 @@ private fun DemoLoginPanel(language: AppLanguage, busy: Boolean, onLogin: (Strin
     var code by remember { mutableStateOf("") }
     val french = language == AppLanguage.French
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        Text(if(french) "SEQUO DEMO · aucun paiement reel" else "SEQUO DEMO · no real payments", fontWeight = FontWeight.Bold)
-        Text(if(french) "120 produits fictifs. Entrez votre code prive pour commander et essayer chaque etape." else "120 sample products. Enter your private code to order and try every step.", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(value=code,onValueChange={code=it},singleLine=true,label={Text(if(french) "Code demo" else "Demo access code")},
-            visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),enabled=!busy)
-        Button(onClick={onLogin(code)},enabled=!busy && code.isNotBlank(),modifier=Modifier.fillMaxWidth()) {
-            Text(if(french) "Entrer dans la demo" else "Enter demo")
+        Text(
+            text = if (french) "Saisissez votre code d’accès privé." else "Enter your private access code.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedTextField(
+            value = code,
+            onValueChange = { code = it },
+            singleLine = true,
+            label = { Text(if (french) "Code d’accès" else "Access code") },
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !busy,
+        )
+        Button(
+            onClick = { onLogin(code) },
+            enabled = !busy && code.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (french) "Se connecter" else "Sign in")
         }
     }
 }
