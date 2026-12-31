@@ -198,7 +198,7 @@
     <string name="bargain_invalid_amount">Saisissez un montant entier positif inférieur au prix de base de {price}.</string>
     <string name="home_see_all">Voir tout</string>
     <string name="home_less">Moins</string>
-    <string name="home_categories">Categories</string>
+    <string name="home_categories">Catégories</string>
     <string name="home_featured_products">Produits à découvrir</string>
     <string name="home_shop_by_need">Par besoin</string>
     <string name="home_need_back_to_school">Rentrée scolaire</string>

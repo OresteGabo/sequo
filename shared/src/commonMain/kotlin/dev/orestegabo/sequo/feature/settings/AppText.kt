@@ -1956,7 +1956,7 @@ private val FrenchStrings = mapOf(
     Res.string.home_make_offer.key to "Faire une offre",
     Res.string.home_see_all.key to "Voir tout",
     Res.string.home_less.key to "Moins",
-    Res.string.home_categories.key to "Categories",
+    Res.string.home_categories.key to "Catégories",
     Res.string.home_featured_products.key to "Produits à découvrir",
     Res.string.home_shop_by_need.key to "Par besoin",
     Res.string.home_need_back_to_school.key to "Rentrée scolaire",
