@@ -37,7 +37,7 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
-        manifestPlaceholders["sequoAppLabel"] = if (sequoAcceptance) "Sequo [$sequoEnvironment]" else "Sequo"
+        manifestPlaceholders["sequoAppLabel"] = "Sequo"
         manifestPlaceholders["sequoCleartextAllowed"] = "false"
     }
     packaging {
