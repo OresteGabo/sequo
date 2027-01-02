@@ -529,6 +529,14 @@ internal fun SequoShell(
             !adminLoginRequestsOpen && !productOpen && !drawerState.isOpen && !searchVisible,
     )
 
+    fun openNotifications() {
+        favoritesVisible = false
+        notificationBackDestination = if (currentDestination == SequoSection.Notifications) SequoSection.Home else currentDestination
+        currentDestination = SequoSection.Notifications
+        searchVisible = false
+        closeProductDetails()
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -587,17 +595,7 @@ internal fun SequoShell(
                     onFavoritesClick = if (!favoritesVisible && (currentDestination == SequoSection.Home || currentDestination == SequoSection.Markets)) {
                         { favoritesVisible = true; searchVisible = false }
                     } else null,
-                    onNotificationsClick = {
-                        favoritesVisible = false
-                        notificationBackDestination = if (currentDestination == SequoSection.Notifications) {
-                            SequoSection.Home
-                        } else {
-                            currentDestination
-                        }
-                        currentDestination = SequoSection.Notifications
-                        searchVisible = false
-                        closeProductDetails()
-                    },
+                    onNotificationsClick = ::openNotifications,
                     notificationUnreadCount = notificationUnreadCount,
                     showNotificationCount = inboxClient != null,
                     productListing = selectedProductListing,
@@ -755,6 +753,7 @@ internal fun SequoShell(
                             },
                             loadRelayPickups = { orderId -> cartClient.relayPickups(checkNotNull(cartAccessToken()), orderId) },
                             renewRelayPickup = { orderId, parcelId -> cartClient.renewRelayPickup(checkNotNull(cartAccessToken()), orderId, parcelId) },
+                            onOpenNotifications = ::openNotifications,
                             confirmCustomerPickup = { orderId, operation ->
                                 cartClient.confirmCustomerPickup(checkNotNull(cartAccessToken()), orderId, operation)
                             },

@@ -1,10 +1,14 @@
 package dev.orestegabo.sequo.ui.orders
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.core.catalog.CustomerReturnEligibility
 import dev.orestegabo.sequo.core.catalog.CustomerReturnRequest
@@ -25,6 +29,8 @@ internal fun CustomerReturnContent(
     submit: suspend (String, String, String) -> CustomerReturnRequest,
     onRequested: () -> Unit,
     initiallyExpanded: Boolean = false,
+    pickupPassHeader: Boolean = false,
+    onOpenReturnDetails: (() -> Unit)? = null,
 ) {
     var expanded by rememberSaveable(orderId) { mutableStateOf(initiallyExpanded) }
     var reason by rememberSaveable(orderId) { mutableStateOf("") }
@@ -54,15 +60,33 @@ internal fun CustomerReturnContent(
             finally { busy = false }
         }
     }
-    TextButton(onClick = { expanded = !expanded }, enabled = !busy) {
+    if (pickupPassHeader) {
+        Surface(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(appText(Res.string.relay_pass_returns), Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                    modifier = Modifier.size(19.dp).rotate(if (expanded) 90f else 0f))
+            }
+        }
+    } else TextButton(onClick = { expanded = !expanded }, enabled = !busy) {
         Text(appText(Res.string.returns_options))
     }
     if (!expanded) return
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = if (pickupPassHeader) Modifier.padding(horizontal = 14.dp, vertical = 8.dp) else Modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { refresh++ }, enabled = !busy) { Text(appText(Res.string.cart_refresh)) }
         if (busy) Text(appText(Res.string.returns_loading))
         if (failed) Text(appText(Res.string.returns_load_failed), color = MaterialTheme.colorScheme.error)
         if (submitFailed) Text(appText(Res.string.returns_request_failed), color = MaterialTheme.colorScheme.error)
+        if (requests.isNotEmpty() && onOpenReturnDetails != null && !failed) {
+            OutlinedButton(onClick = onOpenReturnDetails, modifier = Modifier.fillMaxWidth()) {
+                Text(appText(Res.string.returns_options))
+            }
+            return@Column
+        }
         for (request in requests) {
             val phase = when (request.status) {
                 "Requested", "AwaitingRelayDropoff", "DroppedAtRelay", "CollectedBySequo", "ReceivedBySequo", "RefundPending" ->
@@ -159,7 +183,7 @@ private fun ReturnInstructions(method: String?, instructions: String?, points: L
     points.forEach { Text(listOfNotNull(it.name, it.landmark, it.neighborhood, it.city).joinToString(" · ")) }
 }
 
-private fun returnStatus(status: String) = when (status) {
+internal fun returnStatus(status: String) = when (status) {
     "Requested" -> Res.string.orders_return_status_requested
     "AwaitingRelayDropoff" -> Res.string.orders_return_status_dropoff_pending
     "DroppedAtRelay" -> Res.string.orders_return_status_dropped_relay
@@ -170,7 +194,7 @@ private fun returnStatus(status: String) = when (status) {
     else -> Res.string.orders_status_unknown
 }
 
-private val returnInstructionTranslations = mapOf(
+internal val returnInstructionTranslations = mapOf(
     "Bring the packaged item, return ID and return PIN to an available eligible relay below. Have the operator confirm receipt; reimbursement requires SEQUO receipt and inspection." to Res.string.returns_instruction_relay,
     "Keep the packaged item and your return ID. Contact SEQUO for an approved drop-off location; do not leave the item unattended." to Res.string.returns_instruction_pending,
     "Your Click and collect return request can be recorded. SEQUO must confirm the customer-managed return instructions before you move the item." to Res.string.returns_instruction_pickup_pending,

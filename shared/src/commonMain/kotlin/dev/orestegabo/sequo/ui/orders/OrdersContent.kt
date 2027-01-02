@@ -44,6 +44,7 @@ import dev.orestegabo.sequo.core.catalog.CustomerOrderDetails
 import dev.orestegabo.sequo.core.catalog.CustomerDeliveryPin
 import dev.orestegabo.sequo.core.catalog.CustomerPickupOutcome
 import dev.orestegabo.sequo.core.catalog.CustomerDeliveryTracking
+import dev.orestegabo.sequo.core.catalog.CustomerRelayPickup
 import dev.orestegabo.sequo.core.catalog.OrderedProduct
 import dev.orestegabo.sequo.core.network.NetworkConfig
 import dev.orestegabo.sequo.data.*
@@ -89,8 +90,9 @@ internal fun OrdersContent(
     loadDemoJourney: suspend (String) -> dev.orestegabo.sequo.core.catalog.DemoJourneyState,
     advanceDemoJourney: suspend (String, String, String?) -> dev.orestegabo.sequo.core.catalog.DemoJourneyState,
     loadDeliveryPin: suspend (String, String) -> CustomerDeliveryPin,
-    loadRelayPickups: suspend (String) -> List<dev.orestegabo.sequo.core.catalog.CustomerRelayPickup>,
+    loadRelayPickups: suspend (String) -> List<CustomerRelayPickup>,
     renewRelayPickup: suspend (String, String) -> Unit,
+    onOpenNotifications: () -> Unit = {},
     confirmCustomerPickup: suspend (String, String) -> CustomerPickupOutcome,
     checkCustomerPickup: suspend (String) -> CustomerPickupOutcome,
     loadReturnEligibility: suspend (String) -> CustomerReturnEligibility,
@@ -103,6 +105,8 @@ internal fun OrdersContent(
 ) {
     var activeTab by remember(sessionKey, initialTab) { mutableStateOf(initialTab) }
     var selectedCheckout by remember(sessionKey) { mutableStateOf<String?>(null) }
+    var returnDetailsCheckout by remember(sessionKey) { mutableStateOf<String?>(null) }
+    var pickupPassCheckout by remember(sessionKey) { mutableStateOf<String?>(null) }
     var query by remember(sessionKey) { mutableStateOf("") }
     var searchExpanded by remember(sessionKey) { mutableStateOf(false) }
     var requestSearchFocus by remember(sessionKey) { mutableStateOf(false) }
@@ -197,13 +201,20 @@ internal fun OrdersContent(
     }
     val rows = remember(checkouts, orders) { orderHistoryRows(checkouts, orders) }
     val selected = rows.firstOrNull { it.checkoutId == selectedCheckout }
+    val returnDetailsOpen = selected != null && returnDetailsCheckout == selected.checkoutId
+    val pickupPassOpen = selected != null && pickupPassCheckout == selected.checkoutId
     val refreshControl: @Composable () -> Unit = {
         IconButton(onClick = { refresh++ }, enabled = !loading) {
             Icon(Icons.Filled.Refresh, contentDescription = appText(Res.string.cart_refresh))
         }
     }
     PlatformBackHandler(enabled = allowSystemBack && (selected != null || searchExpanded)) {
-        if (selected != null) selectedCheckout = null else closeSearch()
+        when {
+            returnDetailsOpen -> { returnDetailsCheckout = null; if (!pickupPassOpen) selectedCheckout = null }
+            pickupPassOpen -> pickupPassCheckout = null
+            selected != null -> selectedCheckout = null
+            else -> closeSearch()
+        }
     }
     if (selected == null) {
         Column(
@@ -368,6 +379,7 @@ internal fun OrdersContent(
                                 onClick = {
                                     focusManager.clearFocus()
                                     selectedCheckout = row.checkoutId
+                                    if (activeTab == OrderHistoryTab.Returns && row.returnGroup != null) returnDetailsCheckout = row.checkoutId
                                     if (row.progress?.confirmationExpiry?.refund?.awaitsProvider == true) refresh++
                                 },
                             )
@@ -382,11 +394,48 @@ internal fun OrdersContent(
     val row = selected
     val showTestTools = !LocalOrdersScreenshotMode.current
     val returnFirst = activeTab == OrderHistoryTab.Returns
+    val canOpenPickupPass = row.deliveries.any {
+        it.status == "DEPOSITED_AT_RELAY" || it.status == "RELEASED_BY_RELAY"
+    }
+    if (returnDetailsOpen) {
+        key(sessionKey, row.id) {
+            CustomerReturnDetails(
+                order = ReturnOrderSummary(row.id, row.displayReference ?: row.id, row.deliveredAt, row.totalCfa, row.lines),
+                loadReturns = loadReturns,
+                onBack = { returnDetailsCheckout = null; if (!pickupPassOpen) selectedCheckout = null },
+                modifier = modifier,
+            )
+        }
+        return
+    }
+    if (pickupPassOpen) {
+        key(sessionKey, row.id) {
+            CustomerPickupPass(
+                orderId = row.id,
+                orderReference = row.displayReference?.takeIf(String::isNotBlank) ?: row.id,
+                relayDestinations = row.deliveries.mapNotNull { it.relayDestination }.associateBy { it.id },
+                load = loadRelayPickups,
+                renew = renewRelayPickup,
+                onBack = { pickupPassCheckout = null },
+                onOpenNotifications = onOpenNotifications,
+                modifier = modifier,
+                returnOptions = if (row.persistedOrder && row.progress?.confirmationExpiry == null) {
+                    {
+                        CustomerReturnContent(row.id, refresh, loadReturnEligibility, loadReturns, submitReturn,
+                            onRequested = { refresh++; returnDetailsCheckout = row.checkoutId }, pickupPassHeader = true,
+                            onOpenReturnDetails = { returnDetailsCheckout = row.checkoutId })
+                    }
+                } else null,
+            )
+        }
+        return
+    }
     val returnContent: @Composable () -> Unit = {
         if (row.persistedOrder && row.progress?.confirmationExpiry == null) {
             CustomerReturnContent(
                 row.id, refresh, loadReturnEligibility, loadReturns, submitReturn,
-                onRequested = { refresh++ },
+                onRequested = { refresh++; returnDetailsCheckout = row.checkoutId },
+                onOpenReturnDetails = { returnDetailsCheckout = row.checkoutId },
                 initiallyExpanded = returnFirst && (row.status == "RETURN_REQUESTED" || row.returnGroup != null),
             )
         }
@@ -410,6 +459,14 @@ internal fun OrdersContent(
                 Column(Modifier.padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OrderHistoryTileContent(row, productsById, showRefund = returnFirst)
                     if (row.progress != null && !returnFirst) OrderTrackingSummary(row.progress)
+                    if (canOpenPickupPass) {
+                        dev.orestegabo.sequo.design.SequoOutlineButton(onClick = { pickupPassCheckout = row.checkoutId },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.QrCode, contentDescription = null, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(appText(Res.string.relay_pass_title))
+                        }
+                    }
                     if (row.refund != null && !returnFirst && row.status != "REFUNDED" &&
                         row.progress?.confirmationExpiry == null && row.refund != OrderRefundTracking.NotApplicable
                     ) {
@@ -486,10 +543,6 @@ internal fun OrdersContent(
                             key(delivery.deliveryCode) { CustomerDeliveryPinContent { loadDeliveryPin(row.id, delivery.deliveryCode) } }
                         }
                     }
-                    val readyRelayDeliveries = row.deliveries.filter { it.status == "DEPOSITED_AT_RELAY" }.map { it.deliveryCode }
-                    if (readyRelayDeliveries.isNotEmpty()) {
-                        key(sessionKey, row.id, refresh, readyRelayDeliveries) { RelayPickupContent(row.id, loadRelayPickups, renewRelayPickup) }
-                    }
                     if (!returnFirst) returnContent()
                 }
             }
@@ -529,6 +582,7 @@ private fun orderHistoryRows(
                 "CLOSED" -> OrderReturnGroup.Closed
                 else -> null
             },
+            deliveredAt = order.deliveredAt,
             pickupOrder = order.route == "Pickup", canConfirmPickup = details.canConfirmCustomerPickup(progress),
         )
     }
@@ -714,64 +768,6 @@ private fun orderDate(instant: Instant, language: AppLanguage): String {
     }
 }
 
-@Composable
-private fun RelayPickupContent(orderId: String,
-    load: suspend (String) -> List<dev.orestegabo.sequo.core.catalog.CustomerRelayPickup>,
-    renew: suspend (String, String) -> Unit) {
-    var pickups by remember { mutableStateOf<List<dev.orestegabo.sequo.core.catalog.CustomerRelayPickup>?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    TextButton(enabled = !busy, onClick = {
-        busy = true; failed = false; pickups = null
-        scope.launch {
-            try { pickups = load(orderId) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { failed = true }
-            finally { busy = false }
-        }
-    }) { Text(appText(Res.string.relay_pickup_show)) }
-    if (busy) Text(appText(Res.string.orders_loading))
-    if (failed) Text(appText(Res.string.orders_load_failed), color = MaterialTheme.colorScheme.error)
-    for (pickup in pickups.orEmpty()) {
-        val expiry = pickup.expiresAt?.let { runCatching { kotlin.time.Instant.parse(it) }.getOrNull() }
-        var expired by remember(pickup) { mutableStateOf(expiry == null || expiry <= kotlin.time.Clock.System.now()) }
-        LaunchedEffect(pickup) {
-            if (expiry != null) {
-                kotlinx.coroutines.delay((expiry.toEpochMilliseconds() - kotlin.time.Clock.System.now().toEpochMilliseconds()).coerceAtLeast(0))
-                expired = true
-            }
-        }
-        Text(pickup.parcelReference?.takeIf(String::isNotBlank) ?: pickup.publicReference?.takeIf(String::isNotBlank) ?: pickup.parcelId, style = MaterialTheme.typography.bodySmall)
-        Text(appText(Res.string.relay_pickup_identity))
-        if (pickup.credentialState == "READY" && !expired) {
-            Text(pickup.numericCode.orEmpty(), style = MaterialTheme.typography.headlineMedium)
-            val modules = pickup.qrModules
-            if (modules.isNotEmpty()) Canvas(Modifier.size(240.dp)) {
-                drawRect(Color.White)
-                val cell = size.width / modules.size
-                modules.forEachIndexed { y, row -> row.forEachIndexed { x, bit ->
-                    if (bit == '1') drawRect(Color.Black, androidx.compose.ui.geometry.Offset(x * cell, y * cell), androidx.compose.ui.geometry.Size(cell, cell))
-                } }
-            }
-            Text(pickup.expiresAt.orEmpty(), style = MaterialTheme.typography.bodySmall)
-        } else if (pickup.credentialState != "CLOSED" && pickup.credentialState != "USED") {
-            Text(appText(Res.string.relay_pickup_renew_note))
-            TextButton(enabled = !busy, onClick = {
-                busy = true; failed = false; pickups = null
-                scope.launch {
-                    try { renew(orderId, pickup.parcelId); pickups = load(orderId) }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { failed = true }
-                    finally { busy = false }
-                }
-            }) { Text(appText(Res.string.relay_pickup_renew)) }
-        } else Text(appText(Res.string.relay_pickup_closed))
-        pickup.depositedAt?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        pickup.pickedUpAt?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    }
-}
-
 private enum class OrderReturnGroup(val title: StringResource) {
     Ongoing(Res.string.settings_returns_group_ongoing),
     Closed(Res.string.settings_returns_group_closed),
@@ -796,6 +792,7 @@ private data class OrderHistoryRow(
     val progress: OrderTrackingProgress? = null,
     val refund: OrderRefundTracking? = null,
     val returnGroup: OrderReturnGroup? = null,
+    val deliveredAt: String? = null,
     val pickupOrder: Boolean = false,
     val canConfirmPickup: Boolean = false,
 ) {

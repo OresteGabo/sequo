@@ -524,7 +524,9 @@ private class DeliveryPinRejection(val code: String)
 
 @Serializable
 internal data class RelayDestination(val id: String, val name: String, val city: String? = null,
-    val neighborhood: String? = null, val landmark: String? = null)
+    val neighborhood: String? = null, val landmark: String? = null,
+    val latitude: Double? = null, val longitude: Double? = null,
+    val todayOpensAt: String? = null, val todayClosesAt: String? = null)
 
 @Serializable
 internal data class CustomerOrder(
@@ -569,7 +571,15 @@ internal data class CheckoutProvider(
 internal data class CustomerRelayPickup(val parcelId: String, val relayPointId: String, val status: String,
     val depositedAt: String? = null, val pickedUpAt: String? = null, val expiresAt: String? = null,
     val credentialState: String, val numericCode: String? = null, val qrModules: List<String> = emptyList(),
-    val publicReference: String? = null, val parcelReference: String? = null)
+    val publicReference: String? = null, val parcelReference: String? = null,
+    val relaySite: CustomerPickupRelaySite? = null, val canRenew: Boolean? = null)
+
+@Serializable
+internal data class CustomerPickupRelaySite(val name: String, val address: String = "",
+    val latitude: Double? = null, val longitude: Double? = null, val hours: CustomerPickupRelayHours? = null)
+
+@Serializable
+internal data class CustomerPickupRelayHours(val opensAt: String? = null, val closesAt: String? = null, val exception: Boolean = false)
 
 @Serializable
 internal data class DeliveryModeOffer(val id: String, val missionMode: String, val etaMinMinutes: Int,
@@ -610,7 +620,8 @@ internal data class CustomerReturnRequest(val id: String, val orderId: String, v
     val collectedBySequoAt: String? = null, val inspectionDecision: String? = null,
     val inspectedAt: String? = null, val refundInstruction: CustomerRefundInstruction? = null,
     val refundDeadlineState: String? = null, val refundDueAt: String? = null,
-    val publicReference: String? = null, val orderReference: String? = null)
+    val publicReference: String? = null, val orderReference: String? = null,
+    val requestedRefundCfa: Int? = null)
 
 @Serializable
 internal data class CustomerRefundInstruction(val id: String, val amountCfa: Int,
