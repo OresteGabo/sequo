@@ -13,7 +13,7 @@
     <string name="recipient_delivery_area">Quartier</string>
     <string name="recipient_delivery_landmark">Point de repère à proximité</string>
     <string name="recipient_delivery_directions">Indications pour le livreur (facultatif)</string>
-    <string name="recipient_delivery_required">Indiquez votre nom, un numéro togolais, la ville, le quartier, un point de repère et un repère sur la carte.</string>
+    <string name="recipient_delivery_required">Indiquez votre prénom et votre nom, un numéro togolais, la ville, le quartier, un point de repère et un repère sur la carte.</string>
     <string name="recipient_delivery_share">Partager pour cette livraison</string>
     <string name="recipient_delivery_decline">Refuser la demande</string>
     <string name="recipient_delivery_later">Répondre plus tard</string>

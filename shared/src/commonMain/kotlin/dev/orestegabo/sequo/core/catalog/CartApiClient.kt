@@ -637,7 +637,7 @@ internal data class CustomerBenefits(val subscriptionActive: Boolean,
 @Serializable
 internal data class DeliveryAddressInput(val label: String, val recipientName: String, val phoneNumber: String,
     val city: String, val area: String?, val streetHint: String?, val latitude: Double, val longitude: Double,
-    val kind: String)
+    val kind: String, val firstName: String? = null, val lastName: String? = null)
 
 @Serializable
 internal data class KkiapayPaymentLink(val url: String, val sandbox: Boolean, val expiresAt: String)

@@ -77,7 +77,11 @@ internal fun DeliveryAddressEditor(
 ) {
     var label by remember { mutableStateOf(initial?.label.orEmpty()) }
     var kind by remember { mutableStateOf(initial?.kind ?: "HOME") }
-    var recipient by remember { mutableStateOf(initial?.recipientName.orEmpty()) }
+    var firstName by remember { mutableStateOf(initial?.firstName.orEmpty()) }
+    var lastName by remember { mutableStateOf(initial?.lastName.orEmpty()) }
+    val savedRecipient = initial?.recipientName?.takeIf {
+        initial.firstName.isNullOrBlank() && initial.lastName.isNullOrBlank()
+    }
     var phone by remember { mutableStateOf(initial?.phoneNumber.orEmpty()) }
     var city by remember { mutableStateOf(initial?.city.orEmpty()) }
     var area by remember { mutableStateOf(initial?.area.orEmpty()) }
@@ -96,8 +100,14 @@ internal fun DeliveryAddressEditor(
     val colors = MaterialTheme.colorScheme
     val coordinates = deliveryPin(pin)
     val pinOutsideTogo = coordinates != null && !coordinates.isInTogo()
-    val complete = label.isNotBlank() && recipient.isNotBlank() && phone.count(Char::isDigit) in 8..15 &&
-        city.isNotBlank() && coordinates != null && !pinOutsideTogo
+    val hasNameParts = firstName.isNotBlank() && lastName.isNotBlank()
+    val recipientName = when {
+        hasNameParts -> "${firstName.trim()} ${lastName.trim()}"
+        firstName.isBlank() && lastName.isBlank() -> savedRecipient.orEmpty()
+        else -> ""
+    }
+    val complete = label.isNotBlank() && recipientName.isNotBlank() && recipientName.length <= 180 &&
+        phone.count(Char::isDigit) in 8..15 && city.isNotBlank() && coordinates != null && !pinOutsideTogo
     val canDismiss = !busy && !locating
 
     fun dismiss() {
@@ -134,7 +144,9 @@ internal fun DeliveryAddressEditor(
         if (!complete || busy || locating) return
         val address = DeliveryAddressInput(
             label = label.trim(),
-            recipientName = recipient.trim(),
+            recipientName = recipientName,
+            firstName = firstName.trim().takeIf(String::isNotEmpty),
+            lastName = lastName.trim().takeIf(String::isNotEmpty),
             phoneNumber = phone.trim(),
             city = city.trim(),
             area = area.trim().ifBlank { null },
@@ -198,9 +210,23 @@ internal fun DeliveryAddressEditor(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     AddressEditorSection(appText(Res.string.cart_address_contact_section), Icons.Outlined.Person) {
-                        AddressEditorField(recipient, appText(Res.string.cart_address_recipient), enabled = !busy) {
-                            recipient = it.take(180)
+                        if (!savedRecipient.isNullOrBlank()) {
+                            Text(
+                                "${appText(Res.string.cart_address_saved_recipient)} · $savedRecipient",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                        AddressEditorField(firstName, appText(Res.string.recipient_first_name), enabled = !busy) {
+                            firstName = it.take(180)
                             failed = false
+                        }
+                        AddressEditorField(lastName, appText(Res.string.recipient_last_name), enabled = !busy) {
+                            lastName = it.take(180)
+                            failed = false
+                        }
+                        if (recipientName.length > 180) {
+                            Text(appText(Res.string.recipient_name_too_long), color = colors.error)
                         }
                         AddressEditorField(
                             value = phone,

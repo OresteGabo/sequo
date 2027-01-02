@@ -522,7 +522,8 @@ internal fun SequoShell(
 
     RecipientDeliveryRequestDialogs(
         requests = recipientDeliveryRequests,
-        initialRecipientName = currentUser?.backendDisplayName ?: currentUser?.name.orEmpty(),
+        initialRecipientFirstName = currentUser?.firstName.orEmpty(),
+        initialRecipientLastName = currentUser?.lastName.orEmpty(),
         loadSavedAddresses = loadSavedAddresses,
         promptAllowed = !cartPageVisible && currentDestination != SequoSection.Orders &&
             !adminLoginRequestsOpen && !productOpen && !drawerState.isOpen && !searchVisible,

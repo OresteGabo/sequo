@@ -13,7 +13,7 @@
     <string name="recipient_delivery_area">Neighbourhood</string>
     <string name="recipient_delivery_landmark">Nearby landmark</string>
     <string name="recipient_delivery_directions">Directions for the rider (optional)</string>
-    <string name="recipient_delivery_required">Add your name, a Togolese phone number, city, neighbourhood, landmark and pin to share your location.</string>
+    <string name="recipient_delivery_required">Add your first and last names, a Togolese phone number, city, neighbourhood, landmark and pin to share your location.</string>
     <string name="recipient_delivery_share">Share for this delivery</string>
     <string name="recipient_delivery_decline">Decline request</string>
     <string name="recipient_delivery_later">Reply later</string>

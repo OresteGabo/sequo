@@ -36,18 +36,23 @@ class DeliveryAddressClientTest {
         server.createContext("/api/customer/addresses") { x ->
             assertEquals("Bearer fixture-token", x.requestHeaders.getFirst("Authorization"))
             requests += x.requestMethod + " " + x.requestURI.path to Json.parseToJsonElement(x.requestBody.readBytes().decodeToString()).jsonObject
-            val bytes = """{"id":"address-fixture","label":"[TEST] Home","recipientName":"Test customer","phoneNumber":"+22800000000","city":"Lome","latitude":6.178,"longitude":1.237}""".toByteArray()
+            val bytes = """{"id":"address-fixture","label":"[TEST] Home","recipientName":"Test customer","firstName":"Test","lastName":"customer","phoneNumber":"+22800000000","city":"Lome","latitude":6.178,"longitude":1.237}""".toByteArray()
             x.responseHeaders.set("Content-Type", "application/json"); x.sendResponseHeaders(200, bytes.size.toLong()); x.responseBody.use { it.write(bytes) }
         }
         server.start()
         val client = CartApiClient(createSequoHttpClient("http://127.0.0.1:${server.address.port}"))
-        val input = DeliveryAddressInput("[TEST] Home", "Test customer", "+22800000000", "Lome", "Tokoin", "Test only", 6.178, 1.237, "HOME")
+        val input = DeliveryAddressInput("[TEST] Home", "Test customer", "+22800000000", "Lome", "Tokoin", "Test only", 6.178, 1.237, "HOME", firstName = "Test", lastName = "customer")
         try {
             val created = client.saveAddress("fixture-token", null, input)
             val updated = client.saveAddress("fixture-token", created.id, input.copy(label = "[TEST] Edited"))
             assertEquals("POST /api/customer/addresses", requests[0].first)
             assertEquals("PUT /api/customer/addresses/address-fixture", requests[1].first)
             assertEquals("HOME", requests[0].second["kind"]!!.jsonPrimitive.content)
+            assertEquals("Test customer", requests[0].second.getValue("recipientName").jsonPrimitive.content)
+            assertEquals("Test", requests[0].second.getValue("firstName").jsonPrimitive.content)
+            assertEquals("customer", requests[0].second.getValue("lastName").jsonPrimitive.content)
+            assertEquals("Test", created.firstName)
+            assertEquals("customer", updated.lastName)
             assertEquals(6.178, requests[0].second["latitude"]!!.jsonPrimitive.double)
             assertEquals("[TEST] Edited", requests[1].second["label"]!!.jsonPrimitive.content)
             assertEquals("+22800000000", updated.phoneNumber)

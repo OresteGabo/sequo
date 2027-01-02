@@ -36,6 +36,8 @@ internal data class RecipientDeliveryReply(
     val city: String? = null,
     val landmark: String? = null,
     val directions: String? = null,
+    val firstName: String? = null,
+    val lastName: String? = null,
 )
 
 internal class RecipientDeliveryRequestClient(

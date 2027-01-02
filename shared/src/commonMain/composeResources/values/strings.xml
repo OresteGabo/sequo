@@ -902,7 +902,10 @@
     <string name="cart_address_label_home">Home</string>
     <string name="cart_address_label_work">Work</string>
     <string name="cart_address_label_friend">Friend</string>
-    <string name="cart_address_recipient">Recipient name</string>
+    <string name="recipient_first_name">First name</string>
+    <string name="recipient_last_name">Last name</string>
+    <string name="cart_address_saved_recipient">Saved recipient</string>
+    <string name="recipient_name_too_long">The first and last names are too long together.</string>
     <string name="cart_address_phone">Phone number</string>
     <string name="cart_address_city">City</string>
     <string name="cart_address_area">Neighbourhood (optional)</string>

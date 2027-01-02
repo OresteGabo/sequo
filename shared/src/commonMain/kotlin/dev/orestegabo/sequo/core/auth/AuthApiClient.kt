@@ -358,6 +358,8 @@ internal data class SavedDeliveryAddress(
     val kind: String = "HOME",
     val latitude: Double? = null,
     val longitude: Double? = null,
+    val firstName: String? = null,
+    val lastName: String? = null,
 )
 
 @Serializable
@@ -374,6 +376,8 @@ data class CurrentUser(
     val active: Boolean = true,
     val displayEmail: String? = null,
     val canEditDisplayEmail: Boolean = false,
+    val firstName: String? = null,
+    val lastName: String? = null,
 ) {
     val emailForDisplay: String?
         get() = displayEmail?.takeIf { it.isNotBlank() } ?: email

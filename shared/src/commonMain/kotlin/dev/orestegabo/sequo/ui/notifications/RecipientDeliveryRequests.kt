@@ -162,7 +162,8 @@ internal fun RecipientDeliveryInboxEntry(requests: RecipientDeliveryRequests?) {
 @Composable
 internal fun RecipientDeliveryRequestDialogs(
     requests: RecipientDeliveryRequests?,
-    initialRecipientName: String,
+    initialRecipientFirstName: String,
+    initialRecipientLastName: String,
     loadSavedAddresses: suspend () -> List<SavedDeliveryAddress>,
     promptAllowed: Boolean,
 ) {
@@ -173,7 +174,7 @@ internal fun RecipientDeliveryRequestDialogs(
     val selected = requests.selected
     if (selected != null) {
         key(selected.id) {
-            RecipientDeliveryReplySheet(selected, initialRecipientName, loadSavedAddresses, requests)
+            RecipientDeliveryReplySheet(selected, initialRecipientFirstName, initialRecipientLastName, loadSavedAddresses, requests)
         }
     } else if (requests.inboxOpen) {
         val inbox = requests.inbox
@@ -211,11 +212,13 @@ internal fun RecipientDeliveryRequestDialogs(
 @Composable
 private fun RecipientDeliveryReplySheet(
     request: RecipientDeliveryRequest,
-    initialRecipientName: String,
+    initialRecipientFirstName: String,
+    initialRecipientLastName: String,
     loadSavedAddresses: suspend () -> List<SavedDeliveryAddress>,
     requests: RecipientDeliveryRequests,
 ) {
-    var name by remember { mutableStateOf(initialRecipientName.take(120)) }
+    var firstName by remember { mutableStateOf(initialRecipientFirstName.take(120)) }
+    var lastName by remember { mutableStateOf(initialRecipientLastName.take(120)) }
     var phone by remember { mutableStateOf("") }
     var city by remember { mutableStateOf("") }
     var area by remember { mutableStateOf("") }
@@ -234,8 +237,10 @@ private fun RecipientDeliveryReplySheet(
     val coordinates = deliveryPin(pin)
     val pinOutsideTogo = coordinates != null && !coordinates.isInTogo()
     val compactPhone = phone.filterNot { it.isWhitespace() || it in "()-" }
-    val formComplete = name.isNotBlank() && city.isNotBlank() && area.isNotBlank() && landmark.isNotBlank() &&
-        coordinates != null && !pinOutsideTogo && TogoPhone.matches(compactPhone)
+    val recipientName = "${firstName.trim()} ${lastName.trim()}"
+    val formComplete = firstName.isNotBlank() && lastName.isNotBlank() && recipientName.length <= 120 &&
+        city.isNotBlank() && area.isNotBlank() && landmark.isNotBlank() && coordinates != null &&
+        !pinOutsideTogo && TogoPhone.matches(compactPhone)
     val enabled = !busy && !locating && !unavailable
 
     LaunchedEffect(Unit) {
@@ -323,7 +328,11 @@ private fun RecipientDeliveryReplySheet(
                     }
                 }
             }
-            ReplyField(name, Res.string.cart_address_recipient, enabled) { name = it.take(120) }
+            ReplyField(firstName, Res.string.recipient_first_name, enabled) { firstName = it.take(120) }
+            ReplyField(lastName, Res.string.recipient_last_name, enabled) { lastName = it.take(120) }
+            if (recipientName.length > 120) {
+                Text(appText(Res.string.recipient_name_too_long), color = MaterialTheme.colorScheme.error)
+            }
             ReplyField(phone, Res.string.recipient_delivery_phone, enabled, KeyboardType.Phone) { phone = it.take(32) }
             ReplyField(city, Res.string.cart_address_city, enabled) { city = it.take(80) }
             ReplyField(area, Res.string.recipient_delivery_area, enabled) { area = it.take(100) }
@@ -351,7 +360,9 @@ private fun RecipientDeliveryReplySheet(
                     val point = coordinates ?: return@Button
                     submit(RecipientDeliveryReply(
                         decision = "ACCEPT",
-                        recipientName = name.trim(),
+                        recipientName = recipientName,
+                        firstName = firstName.trim(),
+                        lastName = lastName.trim(),
                         phoneNumber = compactPhone,
                         latitude = point.latitude,
                         longitude = point.longitude,
